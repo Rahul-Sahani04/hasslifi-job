@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Rezifi Rebuilt (BYOK)</title>
+    <link rel="stylesheet" href="sidepanel.css" />
+  </head>
+  <body>
+    <header>
+      <h1>Rezifi Rebuilt <span>BYOK</span></h1>
+      <p>Unofficial clean-room recreation. Uses your own Groq / NVIDIA NIM key — no Rezifi account or paywall. Free provider tiers are rate-limited, not unlimited.</p>
+    </header>
+
+    <section>
+      <h2>AI provider</h2>
+      <label>Provider
+        <select id="providerSelect">
+          <option value="groq">Groq</option>
+          <option value="nvidia">NVIDIA NIM</option>
+          <option value="custom">Custom (OpenAI-compatible)</option>
+        </select>
+      </label>
+      <label>API key
+        <input id="apiKeyInput" type="password" autocomplete="off" placeholder="Paste your own key — stored only in this browser" />
+      </label>
+      <label>Model
+        <input id="modelInput" list="modelList" autocomplete="off" placeholder="provider default if blank" />
+        <datalist id="modelList"></datalist>
+      </label>
+      <label id="customBaseRow" hidden>Base URL
+        <input id="customBaseInput" type="url" autocomplete="off" placeholder="https://api.example.com/v1" />
+      </label>
+      <button id="testBtn" type="button">Test connection</button>
+    </section>
+
+    <section>
+      <h2>Job on this tab</h2>
+      <button id="refreshJobBtn" type="button">Capture job from this tab</button>
+      <label>Title <input id="jobTitleInput" autocomplete="off" /></label>
+      <label>Company <input id="jobCompanyInput" autocomplete="off" /></label>
+      <label>Location <input id="jobLocationInput" autocomplete="off" /></label>
+      <label>URL <input id="jobUrlInput" autocomplete="off" /></label>
+      <label>Description (auto-captured, or paste it here)
+        <textarea id="jobDescArea" rows="9" placeholder="Open a job posting, then press Capture. If Chrome blocks reading the page, paste the posting text here."></textarea>
+      </label>
+    </section>
+
+    <section>
+      <h2>Your profile</h2>
+      <div class="grid">
+        <label>Full name <input id="p_fullName" autocomplete="name" /></label>
+        <label>Email <input id="p_email" type="email" autocomplete="email" /></label>
+        <label>Phone <input id="p_phone" autocomplete="tel" /></label>
+        <label>Location (city, country) <input id="p_location" autocomplete="address-level2" /></label>
+        <label>Country <input id="p_country" /></label>
+        <label>Current company <input id="p_currentCompany" /></label>
+        <label>LinkedIn URL <input id="p_linkedin" type="url" /></label>
+        <label>GitHub URL <input id="p_github" type="url" /></label>
+        <label>Portfolio URL <input id="p_portfolio" type="url" /></label>
+        <label>Years of experience <input id="p_yearsExperience" /></label>
+        <label>Expected salary <input id="p_expectedSalary" /></label>
+        <label>Notice period / start <input id="p_noticePeriod" /></label>
+        <label>Work authorization <input id="p_workAuthorization" placeholder="e.g. Authorized to work in IN, no sponsorship" /></label>
+        <label>Needs visa sponsorship? <input id="p_sponsorship" placeholder="e.g. No" /></label>
+      </div>
+      <label>Resume text
+        <textarea id="resumeArea" rows="10" placeholder="Paste your resume here, or upload a .txt / .md file below."></textarea>
+      </label>
+      <label class="file">Upload .txt / .md resume
+        <input id="resumeFile" type="file" accept=".txt,.md,text/plain" />
+      </label>
+      <button id="extractProfileBtn" type="button">Extract profile from resume</button>
+      <p class="hint">Asks your provider to pull name, contact links, location, and similar fields out of the resume text above and fill the profile fields. Review everything after — fields not stated in your resume are left unchanged.</p>
+    </section>
+
+    <section>
+      <h2>Generate</h2>
+      <div class="actions">
+        <button id="analyzeBtn" type="button">Analyze match</button>
+        <button id="tailorBtn" type="button">Tailor resume</button>
+        <button id="coverBtn" type="button">Cover letter</button>
+        <button id="answersBtn" type="button">Answer on-page questions</button>
+      </div>
+      <p class="hint">Answers are generated from the visible form fields on the current tab, saved locally, and reused by Fill.</p>
+      <label>Output
+        <textarea id="outputArea" rows="12" placeholder="Generated text appears here. Edit it before copying or downloading."></textarea>
+      </label>
+      <div class="actions">
+        <button id="copyBtn" type="button">Copy output</button>
+        <button id="downloadBtn" type="button">Download .txt</button>
+      </div>
+    </section>
+
+    <section>
+      <h2>Autofill this page</h2>
+      <p class="hint">Fills matching fields from your profile and saved answers. Never fills passwords, PAN/Aadhaar/SSN, bank/card, captcha, or file uploads, and never presses Next/Submit/Apply — review each page yourself, then press Fill again on the next page.</p>
+      <button id="fillBtn" type="button">Fill application on this page</button>
+      <div id="fillSummary" class="msg"></div>
+    </section>
+
+    <p id="statusMsg" class="msg" role="status"></p>
+
+    <script src="lib/core.js"></script>
+    <script src="sidepanel.js"></script>
+  </body>
+</html>
