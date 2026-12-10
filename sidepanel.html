@@ -53,6 +53,15 @@
 
       <section role="tabpanel" id="panel-find" class="panel" aria-labelledby="tab-find" tabindex="0" hidden>
         <h2>Find latest jobs</h2>
+        <p class="hint">AI suggestions use only your resume <strong>text</strong> from the Profile tab (paste it, or upload a <code>.txt</code>/<code>.md</code> file there) plus your profile — sent only to your chosen provider. Roles and keywords are grounded in that text; no skills are invented.</p>
+        <button id="roleSearchBtn" class="btn-secondary" type="button">Suggest roles &amp; keywords from my resume</button>
+        <div id="roleSearchResults" hidden>
+          <h3 class="find-suggest-heading">Suggested roles — click to search</h3>
+          <ul id="roleSuggestions" class="suggestions"></ul>
+          <h3 class="find-suggest-heading">Keywords — click to add/remove</h3>
+          <div id="keywordSuggestions" class="chips"></div>
+          <p class="hint" id="roleSearchNote"></p>
+        </div>
         <label for="searchKeywordsInput">Role or keywords
           <input id="searchKeywordsInput" name="searchKeywords" autocomplete="off" spellcheck="false" placeholder="e.g. &quot;Full stack developer&quot;" />
         </label>
@@ -145,9 +154,18 @@
 
       <section role="tabpanel" id="panel-autofill" class="panel" aria-labelledby="tab-autofill" tabindex="0" hidden>
         <h2>Autofill this page</h2>
-        <p class="hint callout">Fills matching fields from your profile and saved answers. Never fills passwords, PAN/Aadhaar/SSN, bank/card, captcha, or file uploads, and never presses Next/Submit/Apply — review each page yourself, then press Fill again on the next page.</p>
+        <p class="hint callout">Fills from your profile and saved answers, and asks your provider to answer any fields on this page those do not cover (including radio/checkbox groups and unlabelled fields). Anything still unanswered is listed under “Needs your answer” — answer in the panel or fill it on the page yourself (then press “Remember what I filled on the page”); either way it is saved and reused. Never fills passwords, PAN/Aadhaar/SSN, bank/card, or file uploads, and never presses Next/Submit/Apply — review each page yourself, then press Fill again on the next page.</p>
         <button id="fillBtn" class="btn-primary" type="button">Fill application on this page</button>
         <div id="fillSummary" class="msg" aria-live="polite"></div>
+        <section id="unansweredBox" aria-labelledby="unansweredHeading" hidden>
+          <h3 id="unansweredHeading">Needs your answer</h3>
+          <p class="hint">These could not be answered from your profile, resume, or the AI. Answer here — your answers are saved and reused next time this question appears — or fill a field on the page itself, then press “Remember what I filled on the page”.</p>
+          <div id="unansweredList"></div>
+          <div class="actions">
+            <button id="saveManualBtn" class="btn-primary" type="button">Save answers &amp; fill page</button>
+            <button id="rememberPageBtn" class="btn-secondary" type="button">Remember what I filled on the page</button>
+          </div>
+        </section>
       </section>
     </main>
 

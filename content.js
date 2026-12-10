@@ -109,6 +109,25 @@
     return raw.replace(/[_-]+/g, " ").replace(/\s+/g, " ").trim();
   }
 
+  function collapseWs(t) {
+    return String(t || "").replace(/\s+/g, " ").trim();
+  }
+
+  // A usable human question/label. Rejects machine names such as
+  // "cards[000adbe5-...][field0]" -- those carry no meaning for the AI and
+  // must not be asked as if they were the question.
+  function plausibleText(t) {
+    t = collapseWs(t);
+    if (t.length < 3 || t.length > 300) return "";
+    if (!/[a-z]/i.test(t)) return "";
+    if (/\[[^\]]*\bfield\s*\d+\b/i.test(t)) return "";
+    if (/^[0-9a-f\s\-]{24,}$/i.test(t.replace(/[\[\]]/g, " "))) return "";
+    if (/^(field|input|textbox|text\s*input)\s*\d+$/i.test(t)) return "";
+    return t;
+  }
+
+  // Original label behaviour: for checkboxes/radios this is the OPTION text
+  // (the wrapping <label>), for other inputs the associated label if any.
   function labelFor(el) {
     var aria = el.getAttribute("aria-labelledby");
     if (aria) {
@@ -136,6 +155,123 @@
     return prettyName(el);
   }
 
+  // The question governing a field/group: a fieldset legend, else the text of
+  // a preceding sibling/heading at some ancestor level (form builders often
+  // render the question as a <div>/<span> next to the input with no <label>
+  // association at all). Siblings containing other form controls are skipped
+  // so a checkbox group does not mistake a neighbouring option for the
+  // question.
+  function questionFromSiblings(el) {
+    var node = el;
+    for (var depth = 0; depth < 6 && node && node.parentElement; depth++) {
+      var parent = node.parentElement;
+      var sib = node.previousElementSibling;
+      while (sib) {
+        if (!sib.querySelector("input, select, textarea")) {
+          var t = plausibleText(textOf(sib));
+          if (t) return t;
+        }
+        sib = sib.previousElementSibling;
+      }
+      var heads = parent.querySelectorAll("legend, h1, h2, h3, h4, h5, h6");
+      for (var i = 0; i < heads.length; i++) {
+        var head = heads[i];
+        if (head.contains(el)) continue;
+        if (head.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING) {
+          var ht = plausibleText(textOf(head));
+          if (ht) return ht;
+        }
+      }
+      node = parent;
+    }
+    return "";
+  }
+
+  function groupLabelFor(el) {
+    var group = el.closest("fieldset");
+    if (group) {
+      var legend = group.querySelector("legend");
+      var lt = legend ? plausibleText(textOf(legend)) : "";
+      if (lt) return lt;
+    }
+    return questionFromSiblings(el);
+  }
+
+  // Best human-readable label for a non-choice field ("" if none found,
+  // unlike labelFor which falls back to the raw field name).
+  function humanLabelFor(el) {
+    var ariaLabel = plausibleText(el.getAttribute("aria-label") || "");
+    if (ariaLabel) return ariaLabel;
+    var byFor = el.id ? document.querySelector('label[for="' + CSS.escape(el.id) + '"]') : null;
+    var forText = byFor ? plausibleText(textOf(byFor)) : "";
+    if (forText) return forText;
+    var aria = el.getAttribute("aria-labelledby");
+    if (aria) {
+      var parts = aria.split(/\s+/).map(function (id) {
+        var n = document.getElementById(id);
+        return n ? plausibleText(textOf(n)) : "";
+      }).filter(Boolean);
+      if (parts.length) return parts.join(" ");
+    }
+    if (el.type !== "checkbox" && el.type !== "radio") {
+      var wrap = el.closest("label");
+      var wrapText = wrap ? plausibleText(textOf(wrap)) : "";
+      if (wrapText) return wrapText;
+    }
+    var siblingQ = groupLabelFor(el);
+    if (siblingQ) return siblingQ;
+    return plausibleText(el.placeholder || "") || plausibleText(el.getAttribute("title") || "");
+  }
+
+  // Surrounding text of the nearest container, sent to the AI as context when
+  // no clean question label exists (e.g. an unlabelled cards[fieldN] input).
+  function contextFor(el) {
+    var node = el.parentElement;
+    var best = "";
+    for (var depth = 0; depth < 4 && node; depth++) {
+      var t = collapseWs(textOf(node));
+      if (!t) { node = node.parentElement; continue; }
+      if (t.length >= 20) return t.slice(0, 300);
+      if (t.length > best.length) best = t;
+      node = node.parentElement;
+    }
+    return best.slice(0, 300);
+  }
+
+  function sameNameInputs(el) {
+    var all = document.querySelectorAll("input, select, textarea");
+    var out = [];
+    for (var i = 0; i < all.length; i++) {
+      if (all[i].name && all[i].name === el.name) out.push(all[i]);
+    }
+    return out;
+  }
+
+  // Stable key identifying a field (text/select) or a whole radio/checkbox
+  // group, identical between the "collect fields" and "fill" passes on the
+  // same page DOM. Saved answers are keyed by this, so matching does not
+  // depend on label text at all. Choice groups prefer a shared name; failing
+  // that, the shared group question; failing that, DOM position.
+  function groupKeyFor(el, idx, groupLabel) {
+    var isChoice = el.type === "radio" || el.type === "checkbox";
+    if (isChoice) {
+      if (el.name && sameNameInputs(el).length > 1) return el.name;
+      if (groupLabel) return "group:" + groupLabel;
+      if (el.name) return el.name;
+      if (el.id) return el.id;
+      return "__group_" + idx;
+    }
+    if (el.name) {
+      var same = sameNameInputs(el);
+      if (same.length > 1) return el.name + "#" + same.indexOf(el);
+      return el.name;
+    }
+    if (el.id) return el.id;
+    var human = humanLabelFor(el);
+    if (human) return human;
+    return "__field_" + idx;
+  }
+
   function visible(el) {
     if (el.disabled || el.type === "hidden") return false;
     var style = window.getComputedStyle(el);
@@ -145,12 +281,19 @@
   function collectFields() {
     var fields = [];
     var els = document.querySelectorAll("input, select, textarea");
-    els.forEach(function (el) {
+    els.forEach(function (el, idx) {
       if (!visible(el)) return;
+      var isChoice = el.type === "radio" || el.type === "checkbox";
+      var groupLabel = groupLabelFor(el);
       fields.push({
         tag: el.tagName.toLowerCase(),
         type: (el.type || "").toLowerCase(),
-        label: labelFor(el),
+        // For radios/checkboxes `label` is the OPTION ("Yes", "UPS",
+        // "Construction"); the governing question is in `groupLabel`.
+        label: isChoice ? labelFor(el) : (humanLabelFor(el) || prettyName(el)),
+        groupLabel: groupLabel,
+        groupKey: groupKeyFor(el, idx, groupLabel),
+        context: contextFor(el),
         name: el.name || "",
         id: el.id || "",
         options: el.tagName === "SELECT"
@@ -159,6 +302,75 @@
       });
     });
     return fields;
+  }
+
+  // Current on-page values, keyed by the same stable groupKey used for saved
+  // answers. This is how answers the user typed/picked on the page itself are
+  // remembered and reused later. Sensitive, password, and file fields are
+  // never harvested. A select is only harvested when a non-first option is
+  // selected (a first-option default is not evidence the user chose it), and
+  // a choice group only when something in it is actually checked.
+  function collectFieldValues() {
+    var values = {};
+    var els = document.querySelectorAll("input, select, textarea");
+    var choiceDone = {};
+    els.forEach(function (el, idx) {
+      if (!visible(el)) return;
+      if (el.type === "password" || el.type === "file" || el.type === "hidden") return;
+      var isChoice = el.type === "radio" || el.type === "checkbox";
+      var groupLabel = groupLabelFor(el);
+      var display = isChoice ? labelFor(el) : (humanLabelFor(el) || labelFor(el));
+      if (Core.isSensitiveLabel && (Core.isSensitiveLabel(display) || Core.isSensitiveLabel(groupLabel))) return;
+      var key = groupKeyFor(el, idx, groupLabel);
+      if (isChoice) {
+        if (choiceDone[key]) return;
+        choiceDone[key] = true;
+        var picked = [];
+        els.forEach(function (mate, midx) {
+          if (!(mate.type === "radio" || mate.type === "checkbox")) return;
+          if (!mate.checked) return;
+          if (groupKeyFor(mate, midx, groupLabelFor(mate)) !== key) return;
+          var t = collapseWs(labelFor(mate));
+          if (t && picked.indexOf(t) < 0) picked.push(t);
+        });
+        if (picked.length) values[key] = picked.join(", ");
+        return;
+      }
+      if (el.tagName === "SELECT") {
+        if (el.selectedIndex > 0 && el.options[el.selectedIndex]) {
+          var selText = collapseWs(el.options[el.selectedIndex].text || "");
+          if (selText) values[key] = selText;
+        }
+        return;
+      }
+      var v = String(el.value || "").trim();
+      if (v) values[key] = v;
+    });
+    return values;
+  }
+
+  // Scroll to and highlight the (first) field of the group with this key, so
+  // the user can fill that one field on the page themselves.
+  function focusField(groupKey) {
+    var prev = window.__reziRebuiltHighlighted;
+    if (prev && prev.el) {
+      prev.el.style.outline = prev.outline;
+      prev.el.style.outlineOffset = prev.outlineOffset;
+    }
+    var els = document.querySelectorAll("input, select, textarea");
+    for (var i = 0; i < els.length; i++) {
+      var el = els[i];
+      if (!visible(el)) continue;
+      if (groupKeyFor(el, i, groupLabelFor(el)) !== groupKey) continue;
+      var saved = { el: el, outline: el.style.outline || "", outlineOffset: el.style.outlineOffset || "" };
+      el.scrollIntoView({ block: "center" });
+      el.style.outline = "3px solid #1f4fd6";
+      el.style.outlineOffset = "2px";
+      window.__reziRebuiltHighlighted = saved;
+      try { el.focus({ preventScroll: true }); } catch (e) { el.focus(); }
+      return true;
+    }
+    return false;
   }
 
   function setValue(el, value) {
@@ -174,65 +386,146 @@
     el.dispatchEvent(new Event("blur", { bubbles: true }));
   }
 
-  function fillOne(el, profile, answers) {
-    var label = labelFor(el);
-    if (el.tagName === "INPUT" && el.type === "password") return { label: label, skipped: "password-never-filled" };
-    if (el.tagName === "INPUT" && el.type === "file") return { label: label, skipped: "file-attach-yourself" };
-    if (Core.isSensitiveLabel && Core.isSensitiveLabel(label)) return { label: label, skipped: "sensitive-never-filled" };
-    if (el.readOnly) return { label: label, skipped: "read-only" };
+  function fillOne(el, profile, answers, idx) {
+    profile = profile || {};
+    answers = answers || {};
+    var isChoice = el.tagName === "INPUT" && (el.type === "radio" || el.type === "checkbox");
+    var optionLabel = labelFor(el);
+    var humanLabel = isChoice ? "" : humanLabelFor(el);
+    var groupLabel = groupLabelFor(el);
+    var groupKey = groupKeyFor(el, idx, groupLabel);
+    var displayLabel = isChoice
+      ? (groupLabel && plausibleText(groupLabel) && groupLabel !== optionLabel
+          ? groupLabel + " — " + optionLabel
+          : (optionLabel || prettyName(el)))
+      : (humanLabel || optionLabel || prettyName(el));
 
-    if (el.tagName === "INPUT" && (el.type === "radio" || el.type === "checkbox")) {
-      var groupText = textOf(el.closest("fieldset") ? el.closest("fieldset").querySelector("legend") : null) || label;
-      var answer = Core.matchField ? Core.matchField(groupText, profile, answers) : null;
-      if (!answer && answers) {
-        answer = Core.matchField ? Core.matchField(label, profile, answers) : null;
-      }
-      if (!answer) return { label: label, skipped: "no-answer" };
-      var optText = Core.norm ? Core.norm(label + " " + (el.value || "")) : label;
+    if (el.tagName === "INPUT" && el.type === "password") return { label: displayLabel, skipped: "password-never-filled" };
+    if (el.tagName === "INPUT" && el.type === "file") return { label: displayLabel, skipped: "file-attach-yourself" };
+    if (Core.isSensitiveLabel && (Core.isSensitiveLabel(displayLabel) || Core.isSensitiveLabel(groupLabel))) {
+      return { label: displayLabel, skipped: "sensitive-never-filled" };
+    }
+    if (el.readOnly) return { label: displayLabel, skipped: "read-only" };
+
+    function cleanAnswer(v) {
+      if (v == null) return null;
+      var s = String(v).trim();
+      if (!s || /^\[add[:\]]/i.test(s)) return null;
+      return s;
+    }
+
+    // Saved-answer lookup only (no profile fallback): exact stable-key hit,
+    // else Core.matchField's fuzzy key match against the answers map.
+    function answerByKey(candidate) {
+      if (!candidate) return null;
+      if (Object.prototype.hasOwnProperty.call(answers, candidate)) return cleanAnswer(answers[candidate]);
+      return Core.matchField ? cleanAnswer(Core.matchField(candidate, {}, answers)) : null;
+    }
+
+    // Profile-only lookup: profile regex rules applied to a question/label
+    // (e.g. a "sponsorship?" groupLabel -> profile.sponsorship).
+    function profileByLabel(candidate) {
+      if (!candidate || !Core.matchField) return null;
+      return cleanAnswer(Core.matchField(candidate, profile, {}));
+    }
+
+    if (isChoice) {
+      // Order matters: an answer stored for the whole group beats profile
+      // inference from the group question, which beats legacy per-option
+      // answers. The OPTION text alone is never matched against the profile
+      // (that is how "Mobile Hotspot" used to be filled with a phone number).
+      var answer = answerByKey(groupKey);
+      var fromOption = false;
+      if (!answer) answer = answerByKey(groupLabel);
+      if (!answer) answer = profileByLabel(groupLabel);
+      if (!answer) answer = answerByKey(humanLabel);
+      if (!answer) { answer = answerByKey(optionLabel); fromOption = !!answer; }
+      if (!answer) return { label: displayLabel, skipped: "no-answer" };
+
       var ansNorm = Core.norm ? Core.norm(answer) : String(answer).toLowerCase();
-      var isYes = /^(yes|true|y)$/.test(ansNorm);
-      if (el.type === "checkbox") {
-        if (isYes || optText.indexOf(ansNorm) >= 0) { el.checked = true; el.dispatchEvent(new Event("change", { bubbles: true })); return { label: label, filled: true }; }
-        return { label: label, skipped: "no-matching-option" };
+      var isYesAns = /^(yes|y|true)$/.test(ansNorm);
+      var isNoAns = /^(no|n|false)$/.test(ansNorm);
+      function contains(hay, needle) {
+        return Core.containsPhrase ? Core.containsPhrase(hay, needle) : (hay && needle && hay.indexOf(needle) >= 0);
       }
-      if (optText && ansNorm && (optText.indexOf(ansNorm) >= 0 || ansNorm.indexOf(optText) >= 0 || (isYes && /yes/.test(optText)))) {
+      function optionMatches(mate, mateLabel) {
+        var mNorm = Core.norm ? Core.norm(mateLabel) : String(mateLabel).toLowerCase();
+        var mVal = mate.value && /[a-z]/i.test(mate.value)
+          ? (Core.norm ? Core.norm(mate.value) : String(mate.value).toLowerCase())
+          : "";
+        return (
+          (isYesAns && /^(yes|y|true)$/.test(mNorm)) ||
+          (isNoAns && /^(no|n|false)$/.test(mNorm)) ||
+          (mNorm && contains(ansNorm, mNorm)) ||
+          (mVal && mVal !== mNorm && contains(ansNorm, mVal))
+        );
+      }
+      var matches =
+        optionMatches(el, optionLabel) ||
+        // Legacy per-option answers stored as "Yes" for this very option.
+        (el.type === "checkbox" && fromOption && isYesAns);
+      if (matches) {
         el.checked = true;
         el.dispatchEvent(new Event("change", { bubbles: true }));
-        return { label: label, filled: true };
+        return { label: displayLabel, filled: true };
       }
-      return { label: label, skipped: "no-matching-option" };
+      // The group answer matched a sibling option, so this option was
+      // deliberately not selected -- not a field the user must do by hand.
+      // Only if NO option in the group matches is the answer unusable.
+      var all = document.querySelectorAll("input, select, textarea");
+      var anyMateMatches = false;
+      for (var m = 0; m < all.length && !anyMateMatches; m++) {
+        var mate = all[m];
+        if (mate === el || !(mate.type === "radio" || mate.type === "checkbox")) continue;
+        if (groupKeyFor(mate, m, groupLabelFor(mate)) !== groupKey) continue;
+        if (optionMatches(mate, labelFor(mate))) anyMateMatches = true;
+      }
+      return { label: displayLabel, skipped: anyMateMatches ? "not-selected" : "no-matching-option" };
     }
 
     if (el.tagName === "SELECT") {
-      var selAnswer = Core.matchField ? Core.matchField(label, profile, answers) : null;
-      if (!selAnswer) return { label: label, skipped: "no-answer" };
+      var selAnswer =
+        answerByKey(groupKey) ||
+        answerByKey(humanLabel) ||
+        answerByKey(groupLabel) ||
+        profileByLabel(humanLabel || groupLabel) ||
+        (Core.matchField ? cleanAnswer(Core.matchField(displayLabel, profile, answers)) : null);
+      if (!selAnswer) return { label: displayLabel, skipped: "no-answer" };
       var wanted = Core.norm ? Core.norm(selAnswer) : String(selAnswer).toLowerCase();
       for (var i = 0; i < el.options.length; i++) {
         var opt = el.options[i];
         var hay = Core.norm ? Core.norm(opt.text + " " + opt.value) : (opt.text + " " + opt.value).toLowerCase();
-        if (hay === wanted || hay.indexOf(wanted) >= 0 || wanted.indexOf(hay) >= 0) {
+        var hayText = Core.norm ? Core.norm(opt.text) : String(opt.text).toLowerCase();
+        var phraseHit = Core.containsPhrase ? Core.containsPhrase(wanted, hayText) : false;
+        if (hay === wanted || hay.indexOf(wanted) >= 0 || wanted.indexOf(hay) >= 0 || phraseHit) {
           el.value = opt.value;
           el.dispatchEvent(new Event("input", { bubbles: true }));
           el.dispatchEvent(new Event("change", { bubbles: true }));
-          return { label: label, filled: true };
+          return { label: displayLabel, filled: true };
         }
       }
-      return { label: label, skipped: "no-matching-option" };
+      return { label: displayLabel, skipped: "no-matching-option" };
     }
 
-    var value = Core.matchField ? Core.matchField(label, profile, answers) : null;
-    if (!value) return { label: label, skipped: "no-answer" };
+    var value =
+      answerByKey(groupKey) ||
+      answerByKey(el.id) ||
+      answerByKey(humanLabel) ||
+      answerByKey(groupLabel) ||
+      profileByLabel(humanLabel || groupLabel) ||
+      (Core.matchField ? cleanAnswer(Core.matchField(displayLabel, profile, answers)) : null);
+    if (!value) return { label: displayLabel, skipped: "no-answer" };
     setValue(el, value);
-    return { label: label, filled: true };
+    return { label: displayLabel, filled: true };
   }
 
   function fillForm(profile, answers) {
     var filled = [];
     var skipped = [];
     var els = document.querySelectorAll("input, select, textarea");
-    els.forEach(function (el) {
+    els.forEach(function (el, idx) {
       if (!visible(el)) return;
-      var r = fillOne(el, profile || {}, answers || {});
+      var r = fillOne(el, profile || {}, answers || {}, idx);
       if (r.filled) filled.push(r.label || "(unlabeled field)");
       else skipped.push({ label: r.label || "(unlabeled field)", reason: r.skipped });
     });
@@ -256,6 +549,16 @@
     if (!msg || !msg.type) return undefined;
     if (msg.type === "GET_JOB") { sendResponse({ ok: true, job: extractJob() }); return undefined; }
     if (msg.type === "GET_FORM_FIELDS") { sendResponse({ ok: true, fields: collectFields() }); return undefined; }
+    if (msg.type === "GET_FIELD_VALUES") {
+      try { sendResponse({ ok: true, values: collectFieldValues() }); }
+      catch (err) { sendResponse({ ok: false, error: err && err.message ? err.message : String(err) }); }
+      return undefined;
+    }
+    if (msg.type === "FOCUS_FIELD") {
+      try { sendResponse({ ok: true, found: focusField(String(msg.groupKey || "")) }); }
+      catch (err) { sendResponse({ ok: false, error: err && err.message ? err.message : String(err) }); }
+      return undefined;
+    }
     if (msg.type === "FILL_FORM") {
       try { sendResponse({ ok: true, result: fillForm(msg.profile, msg.answers) }); }
       catch (err) { sendResponse({ ok: false, error: err && err.message ? err.message : String(err) }); }

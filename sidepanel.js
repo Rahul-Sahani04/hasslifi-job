@@ -11,6 +11,14 @@ var PROFILE_FIELDS = [
 
 var lastAction = "output";
 
+// Units from the most recent field scan, and the subset still needing the
+// user's own answer (rendered under "Needs your answer").
+var lastUnits = [];
+var lastUnanswered = [];
+
+// Latest AI role/keyword suggestions for the Find tab (persisted locally).
+var lastRoleSearch = { roles: [], keywords: [], location: "" };
+
 function setStatus(text, cls) {
   var el = $("statusMsg");
   el.textContent = text || "";
@@ -165,7 +173,7 @@ function requireJobAndResume(needResume) {
 }
 
 function setBusy(busy) {
-  ["analyzeBtn", "tailorBtn", "coverBtn", "answersBtn", "fillBtn", "testBtn", "extractProfileBtn"].forEach(function (id) {
+  ["analyzeBtn", "tailorBtn", "coverBtn", "answersBtn", "fillBtn", "testBtn", "extractProfileBtn", "roleSearchBtn"].forEach(function (id) {
     $(id).disabled = busy;
   });
 }
@@ -348,6 +356,114 @@ function renderSearchResults() {
   setStatus(links.length + (links.length === 1 ? " search" : " searches") + " ready below — open one, then capture the posting in the Job tab.", "ok");
 }
 
+function escapeRegExp(s) {
+  return String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function keywordIsActive(keyword) {
+  var cur = $("searchKeywordsInput").value.trim().toLowerCase();
+  return !!cur && cur.indexOf(String(keyword).trim().toLowerCase()) >= 0;
+}
+
+function refreshKeywordChips() {
+  var list = $("keywordSuggestions");
+  if (!list) return;
+  Array.prototype.forEach.call(list.querySelectorAll("button"), function (btn) {
+    btn.setAttribute("aria-pressed", keywordIsActive(btn.getAttribute("data-keyword") || "") ? "true" : "false");
+  });
+}
+
+// Clicking a suggested role fills the search box with it (plus the resume's
+// location if Location is still blank) and builds the site search links.
+function applySuggestedRole(role) {
+  $("searchKeywordsInput").value = role;
+  if (lastRoleSearch.location && !$("searchLocationInput").value.trim()) {
+    $("searchLocationInput").value = lastRoleSearch.location;
+  }
+  saveJobSearch();
+  refreshKeywordChips();
+  renderSearchResults();
+}
+
+function toggleSuggestedKeyword(keyword, btn) {
+  var input = $("searchKeywordsInput");
+  var cur = input.value.trim();
+  if (keywordIsActive(keyword)) {
+    input.value = cur.replace(new RegExp(escapeRegExp(keyword), "i"), "").replace(/\s+/g, " ").trim();
+    if (btn) btn.setAttribute("aria-pressed", "false");
+  } else {
+    input.value = cur ? cur + " " + keyword : keyword;
+    if (btn) btn.setAttribute("aria-pressed", "true");
+  }
+  saveJobSearch();
+  if (input.value.trim()) renderSearchResults();
+  else $("searchResults").innerHTML = "";
+}
+
+function renderRoleSuggestions(suggested) {
+  lastRoleSearch = suggested || { roles: [], keywords: [], location: "" };
+  var box = $("roleSearchResults");
+  var rolesList = $("roleSuggestions");
+  var chipsList = $("keywordSuggestions");
+  if (!box || !rolesList || !chipsList) return;
+  rolesList.innerHTML = "";
+  chipsList.innerHTML = "";
+  box.hidden = !(lastRoleSearch.roles.length || lastRoleSearch.keywords.length);
+  lastRoleSearch.roles.forEach(function (role) {
+    var item = document.createElement("li");
+    var btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "btn-secondary";
+    btn.textContent = role;
+    btn.addEventListener("click", function () { applySuggestedRole(role); });
+    item.appendChild(btn);
+    rolesList.appendChild(item);
+  });
+  lastRoleSearch.keywords.forEach(function (keyword) {
+    var btn = document.createElement("button");
+    btn.type = "button";
+    btn.textContent = keyword;
+    btn.setAttribute("data-keyword", keyword);
+    btn.setAttribute("aria-pressed", keywordIsActive(keyword) ? "true" : "false");
+    btn.addEventListener("click", function () { toggleSuggestedKeyword(keyword, btn); });
+    chipsList.appendChild(btn);
+  });
+  var note = $("roleSearchNote");
+  if (note) {
+    note.textContent = lastRoleSearch.location
+      ? "Location from your resume: " + lastRoleSearch.location + " (used when you click a role and Location is blank). Suggestions are saved locally and restored next time."
+      : "Click a role to search it, then click keywords to add/remove them from the search. Suggestions are saved locally and restored next time.";
+  }
+  saveSoon({ roleSearch: lastRoleSearch });
+}
+
+$("roleSearchBtn").addEventListener("click", function () {
+  try {
+    requireApiKey();
+    if (!$("resumeArea").value.trim()) {
+      throw new Error("Add your resume text in the Profile tab first (paste it or upload a .txt/.md file) — suggestions are made from that text only.");
+    }
+  } catch (e) { setStatus(e.message, "error"); return; }
+
+  setBusy(true);
+  setStatus("Reading your resume text and suggesting roles/keywords...");
+  llm(Core.roleSearchMessages(ctx()), { temperature: 0.2, maxTokens: 1024 })
+    .then(function (text) {
+      var suggested = Core.normalizeRoleSearch(Core.parseJsonLoose(text));
+      if (!suggested.roles.length && !suggested.keywords.length) {
+        throw new Error("The provider returned no usable roles/keywords. Try again with a stronger model.");
+      }
+      renderRoleSuggestions(suggested);
+      if (suggested.location && !$("searchLocationInput").value.trim()) {
+        $("searchLocationInput").value = suggested.location;
+        saveJobSearch();
+      }
+      setStatus("Suggestions ready below, from your resume text. Click a role to search it; click keywords to add/remove them.", "ok");
+    })
+    .catch(function (err) { setStatus(err.message, "error"); })
+    .finally(function () { setBusy(false); });
+});
+
 $("searchJobsBtn").addEventListener("click", renderSearchResults);
 
 $("copyQueryBtn").addEventListener("click", function () {
@@ -437,8 +553,374 @@ $("coverBtn").addEventListener("click", function () {
   runGeneration("cover-letter", Core.coverMessages(ctx()), { temperature: 0.5 });
 });
 
+// Turn the flat field list from the content script into answer units the
+// provider can actually answer: a radio/checkbox GROUP is one question whose
+// options are its choices (not one "question" per option -- "Yes", "No" or
+// "Construction" on their own mean nothing, and deduping by option label
+// collapsed every Yes/No group into a single question). Each unit carries a
+// stable id (field/group name) that saved answers are keyed by, the human
+// question (group question or surrounding context when the field itself is
+// unlabelled), and its options where applicable.
+function buildQuestionUnits(fields) {
+  var units = [];
+  var choiceByKey = {};
+  var textById = {};
+  (fields || []).forEach(function (f) {
+    var type = f.type || "";
+    if (type === "radio" || type === "checkbox") {
+      if (f.groupLabel && Core.isSensitiveLabel(f.groupLabel)) return;
+      var gid = f.groupKey || f.name || f.groupLabel || f.label;
+      if (!gid) return;
+      var unit = choiceByKey[gid];
+      if (!unit) {
+        unit = {
+          id: gid,
+          type: type,
+          label: "",
+          groupLabel: f.groupLabel || "",
+          question: f.groupLabel || f.context || f.label,
+          context: f.context || "",
+          options: []
+        };
+        choiceByKey[gid] = unit;
+        units.push(unit);
+      }
+      if (f.groupLabel) { unit.question = f.groupLabel; unit.groupLabel = f.groupLabel; }
+      else if (!unit.groupLabel && f.context && !unit.context) unit.question = f.context;
+      if (f.context && !unit.context) unit.context = f.context;
+      var optText = String(f.label || "").trim();
+      if (optText && !Core.isSensitiveLabel(optText) && unit.options.indexOf(optText) < 0) {
+        unit.options.push(optText);
+      }
+      return;
+    }
+    if (type === "password" || type === "file" || type === "hidden") return;
+    if (Core.isSensitiveLabel(f.label || "") || Core.isSensitiveLabel(f.groupLabel || "")) return;
+    var qid = f.groupKey || f.name || f.id || f.label;
+    if (!qid || textById[qid]) return;
+    textById[qid] = true;
+    var question = f.label || f.groupLabel || f.context || qid;
+    // Machine field names (cards[...][field0]) are not questions -- ask the
+    // surrounding question/context instead; the stable id still keys the answer.
+    if (/(\[|field\d)/i.test(question)) question = f.groupLabel || f.context || question;
+    units.push({
+      id: qid,
+      type: f.tag === "select" ? "select" : type,
+      label: f.label || "",
+      groupLabel: f.groupLabel || "",
+      question: question,
+      context: f.context && f.context !== question ? f.context : "",
+      options: f.options || undefined
+    });
+  });
+  return units.filter(function (u) { return u.question && String(u.question).trim(); });
+}
+
+function generateAnswers(units) {
+  return llm(Core.answersMessages(ctx(), units), {
+    temperature: 0.2,
+    // Short answers, but enough room that a long form's JSON is not truncated.
+    maxTokens: Math.max(1024, Math.min(4096, units.length * 250)),
+    onDelta: function (delta) { $("outputArea").value += delta; }
+  }).then(function (text) {
+    return Core.answersToMap(Core.parseJsonLoose(text));
+  });
+}
+
+// Is this unit already answerable from saved answers or the profile?
+// Mirrors the content script's lookup order (stable id, question text,
+// group question, then profile rules on the group/label question).
+function unitCovered(u, answers, profile) {
+  if (!u) return false;
+  answers = answers || {};
+  if (answers[u.id] && String(answers[u.id]).trim()) return true;
+  if (Core.matchField(u.id, {}, answers)) return true;
+  if (Core.matchField(u.question, {}, answers)) return true;
+  if (u.groupLabel && Core.matchField(u.groupLabel, {}, answers)) return true;
+  if (u.groupLabel && Core.matchField(u.groupLabel, profile, {})) return true;
+  if (u.label && Core.matchField(u.label, profile, {})) return true;
+  return false;
+}
+
+// Merge id-keyed answers (from the AI, the user in this panel, or values the
+// user typed on the page) into the saved set, also keying each by its
+// question text so the same question on another site reuses the answer.
+// Returns the merged map and how many ids actually changed.
+function learnAnswers(baseAnswers, byIdMap, units) {
+  var merged = Object.assign({}, baseAnswers || {});
+  var byId = {};
+  (units || []).forEach(function (u) { byId[u.id] = u; });
+  var changed = 0;
+  Object.keys(byIdMap || {}).forEach(function (id) {
+    var val = String(byIdMap[id] || "").trim();
+    if (!val || /^\[add[:\]]/i.test(val)) return;
+    if (merged[id] !== val) changed++;
+    merged[id] = val;
+    var u = byId[id];
+    if (u && u.question && u.question !== id) merged[u.question] = val;
+  });
+  return { answers: merged, changed: changed };
+}
+
+// Values currently typed/picked on the application page, so manual page
+// fills are remembered exactly like panel answers are.
+function harvestPageAnswers() {
+  return tabMessage({ type: "GET_FIELD_VALUES" })
+    .then(function (resp) {
+      if (!resp || !resp.ok || !resp.values) return {};
+      return resp.values;
+    })
+    .catch(function () { return {}; });
+}
+
+// Choice units whose stored answer matches none of their options (e.g. an
+// AI sentence where an exact option was required): the user must be asked.
+function badChoiceUnits(units, answers, profile) {
+  var notes = {};
+  var bad = [];
+  (units || []).forEach(function (u) {
+    if (!u.options || !u.options.length) return;
+    if (u.type !== "radio" && u.type !== "checkbox" && u.type !== "select") return;
+    var profileAns =
+      (u.groupLabel && Core.matchField(u.groupLabel, profile, {})) ||
+      (u.label && Core.matchField(u.label, profile, {}));
+    if (profileAns && Core.answerMatchesOptions(u.options, profileAns)) return;
+    var ans =
+      (answers[u.id] && String(answers[u.id]).trim()) ||
+      (answers[u.question] && String(answers[u.question]).trim()) ||
+      Core.matchField(u.question, {}, answers) ||
+      (u.groupLabel && Core.matchField(u.groupLabel, {}, answers)) ||
+      "";
+    ans = String(ans || "").trim();
+    if (ans && !Core.answerMatchesOptions(u.options, ans)) {
+      bad.push(u);
+      notes[u.id] = ans;
+    }
+  });
+  return { units: bad, notes: notes };
+}
+
+function unansweredUnits(units, answers, profile) {
+  var missing = (units || []).filter(function (u) { return !unitCovered(u, answers, profile); });
+  var bad = badChoiceUnits(units, answers, profile);
+  var seen = {};
+  var notes = {};
+  missing.forEach(function (u) { seen[u.id] = true; });
+  bad.units.forEach(function (u) {
+    notes[u.id] = bad.notes[u.id];
+    if (!seen[u.id]) { seen[u.id] = true; missing.push(u); }
+  });
+  return { units: missing, notes: notes };
+}
+
+function panelEl(tag, cls, text) {
+  var el = document.createElement(tag);
+  if (cls) el.className = cls;
+  if (text != null) el.textContent = text;
+  return el;
+}
+
+// Ask the user, in the panel, every question the AI/profile/saved answers
+// could not answer. Text questions get a text box, choice questions get
+// their actual options to pick from, and each question can instead be
+// filled directly on the application page (highlighted there).
+function renderUnanswered(units, notes) {
+  lastUnanswered = units || [];
+  var box = $("unansweredBox");
+  var list = $("unansweredList");
+  if (!box || !list) return;
+  list.innerHTML = "";
+  box.hidden = !lastUnanswered.length;
+  lastUnanswered.forEach(function (u, i) {
+    var wrap = panelEl("div", "user-q");
+    wrap.setAttribute("data-unit-id", u.id);
+    wrap.setAttribute("data-unit-type", u.type || "text");
+    wrap.appendChild(panelEl("p", "user-q-text", u.question || u.id));
+    if (u.context && u.context !== u.question) {
+      wrap.appendChild(panelEl("p", "user-q-context", u.context));
+    }
+    if (notes && notes[u.id]) {
+      wrap.appendChild(panelEl("p", "user-q-note", "Saved answer didn't match any option (" + notes[u.id] + ") — please pick or type your answer:"));
+    }
+    var opts = u.options || [];
+    if ((u.type === "radio" || u.type === "checkbox") && opts.length) {
+      opts.forEach(function (opt) {
+        var lab = panelEl("label", "check");
+        var inp = document.createElement("input");
+        inp.type = u.type;
+        inp.value = opt;
+        inp.name = "manual_q_" + i;
+        inp.setAttribute("aria-label", opt);
+        lab.appendChild(inp);
+        lab.appendChild(document.createTextNode(opt));
+        wrap.appendChild(lab);
+      });
+    } else if (u.type === "select" && opts.length) {
+      var sel = document.createElement("select");
+      sel.setAttribute("aria-label", u.question || u.id);
+      var ph = document.createElement("option");
+      ph.value = "";
+      ph.textContent = "Choose…";
+      sel.appendChild(ph);
+      opts.forEach(function (opt) {
+        var o = document.createElement("option");
+        o.value = opt;
+        o.textContent = opt;
+        sel.appendChild(o);
+      });
+      wrap.appendChild(sel);
+    } else if (u.type === "textarea") {
+      var ta = document.createElement("textarea");
+      ta.rows = 3;
+      ta.setAttribute("aria-label", u.question || u.id);
+      wrap.appendChild(ta);
+    } else {
+      var inp2 = document.createElement("input");
+      inp2.type = "text";
+      inp2.setAttribute("aria-label", u.question || u.id);
+      wrap.appendChild(inp2);
+    }
+    var actions = panelEl("div", "actions");
+    var focusBtn = panelEl("button", "btn-secondary user-q-focus", "Fill this on the page");
+    focusBtn.type = "button";
+    focusBtn.addEventListener("click", function () { focusFieldOnPage(u); });
+    actions.appendChild(focusBtn);
+    wrap.appendChild(actions);
+    list.appendChild(wrap);
+  });
+}
+
+function focusFieldOnPage(unit) {
+  tabMessage({ type: "FOCUS_FIELD", groupKey: unit.id })
+    .then(function (resp) {
+      if (resp && resp.ok && resp.found) {
+        setStatus("Highlighted on the page. Fill it there, then press \"Remember what I filled on the page\" — or just press Fill again — and I'll save that answer.", "ok");
+      } else {
+        setStatus("Couldn't find that field on the page any more (the page may have changed) — press Fill again to refresh the list.", "error");
+      }
+    })
+    .catch(function (err) {
+      setStatus("Couldn't highlight that field (" + err.message + "). Fill it on the page yourself, then press Remember/Fill to save it.", "error");
+    });
+}
+
+// The user's panel answers, keyed by stable unit id. Choice answers are the
+// exact option text(s) the user picked.
+function readManualAnswers() {
+  var map = {};
+  var list = $("unansweredList");
+  if (!list) return map;
+  Array.prototype.forEach.call(list.querySelectorAll(".user-q"), function (wrap) {
+    var id = wrap.getAttribute("data-unit-id");
+    var type = wrap.getAttribute("data-unit-type");
+    var val = "";
+    if (type === "radio") {
+      var checked = wrap.querySelector('input[type="radio"]:checked');
+      val = checked ? checked.value : "";
+    } else if (type === "checkbox") {
+      val = Array.prototype.map.call(
+        wrap.querySelectorAll('input[type="checkbox"]:checked'),
+        function (c) { return c.value; }
+      ).join(", ");
+    } else {
+      var field = wrap.querySelector("input, select, textarea");
+      val = field ? String(field.value || "").trim() : "";
+    }
+    if (id && val) map[id] = val;
+  });
+  return map;
+}
+
+function renderFillResult(result, note) {
+  var r = result || { filled: [], skipped: [] };
+  var lines = [];
+  if (note) lines.push(note, "");
+  lines.push("Filled (" + r.filled.length + "): " + (r.filled.join(", ") || "none"));
+  // Options the answer deliberately did not pick are not tasks for the user.
+  var todoSkipped = r.skipped.filter(function (s) { return s.reason !== "not-selected"; });
+  var notSelected = r.skipped.filter(function (s) { return s.reason === "not-selected"; });
+  if (todoSkipped.length) {
+    lines.push("", "Skipped — do these yourself:");
+    todoSkipped.slice(0, 40).forEach(function (s) { lines.push("- " + s.label + " [" + s.reason + "]"); });
+    if (todoSkipped.length > 40) lines.push("- ...and " + (todoSkipped.length - 40) + " more");
+  }
+  if (notSelected.length) {
+    lines.push("", "Not selected (" + notSelected.length + "): " + notSelected.map(function (s) { return s.label; }).join(", "));
+  }
+  var needsYou = todoSkipped.some(function (s) { return s.reason === "no-answer" || s.reason === "no-matching-option"; });
+  if (needsYou) {
+    lines.push("", "Still unanswered? Answer under \"Needs your answer\" below, or fill it on the page — either way I'll remember it.");
+  }
+  lines.push("", "Nothing was submitted. Review the page, attach your tailored resume file yourself, then press Next/Submit on the page. If you edited fields yourself, press Fill/Remember before Next so those answers are saved too.");
+  $("fillSummary").textContent = lines.join("\n");
+}
+
+// Fill the page with the given answers, show the summary, and re-ask about
+// whatever is still unanswered.
+function fillAndShow(answers, note) {
+  return tabMessage({ type: "FILL_FORM", profile: gatherProfile(), answers: answers })
+    .then(function (resp) {
+      if (!resp || !resp.ok) throw new Error("Could not fill this page. Make sure the extension can run on this site (chrome:// and Web Store pages are blocked by Chrome).");
+      renderFillResult(resp.result, note);
+      var ua = unansweredUnits(lastUnits, answers, gatherProfile());
+      renderUnanswered(ua.units, ua.notes);
+      if (ua.units.length) {
+        setStatus(ua.units.length + " field(s) still need your answer — see \"Needs your answer\" below.");
+      } else {
+        setStatus("Fill finished. Review every field before continuing.", "ok");
+      }
+    });
+}
+
+$("saveManualBtn").addEventListener("click", function () {
+  var manual = readManualAnswers();
+  if (!Object.keys(manual).length) {
+    setStatus("Answer at least one question above first — or use \"Fill this on the page\", type there, then press \"Remember what I filled on the page\".", "error");
+    return;
+  }
+  setBusy(true);
+  setStatus("Saving your answers and filling the page...");
+  chrome.storage.local.get("answers")
+    .then(function (stored) {
+      var learned = learnAnswers(stored.answers || {}, manual, lastUnits);
+      saveSoon({ answers: learned.answers });
+      return fillAndShow(
+        learned.answers,
+        "Saved " + Object.keys(manual).length + " answer(s) you gave — remembered for next time this question appears."
+      );
+    })
+    .catch(function (err) { setStatus(err.message, "error"); })
+    .finally(function () { setBusy(false); });
+});
+
+$("rememberPageBtn").addEventListener("click", function () {
+  setBusy(true);
+  setStatus("Reading what you filled on the page...");
+  harvestPageAnswers()
+    .then(function (values) {
+      if (!Object.keys(values).length) {
+        setStatus("Nothing filled on the page yet. Type/pick your answers on the page (or in the questions above), then press this again.", "error");
+        return null;
+      }
+      return chrome.storage.local.get("answers").then(function (stored) {
+        var learned = learnAnswers(stored.answers || {}, values, lastUnits);
+        saveSoon({ answers: learned.answers });
+        var ua = unansweredUnits(lastUnits, learned.answers, gatherProfile());
+        renderUnanswered(ua.units, ua.notes);
+        setStatus(
+          learned.changed
+            ? "Remembered " + learned.changed + " answer(s) from this page — they'll be reused next time. The page already shows them, so no refill was needed."
+            : "Those page answers were already remembered.",
+          "ok"
+        );
+      });
+    })
+    .catch(function (err) { setStatus(err.message, "error"); })
+    .finally(function () { setBusy(false); });
+});
+
 $("answersBtn").addEventListener("click", function () {
-  var questions;
+  var units;
   try { requireApiKey(); requireJobAndResume(false); }
   catch (e) { setStatus(e.message, "error"); return; }
 
@@ -447,35 +929,22 @@ $("answersBtn").addEventListener("click", function () {
   tabMessage({ type: "GET_FORM_FIELDS" })
     .then(function (resp) {
       if (!resp || !resp.ok) throw new Error("Could not read form fields on this tab. Open the application form first.");
-      var seen = {};
-      questions = [];
-      (resp.fields || []).forEach(function (f) {
-        var label = String(f.label || "").trim();
-        if (!label || seen[label.toLowerCase()]) return;
-        if (Core.isSensitiveLabel(label)) return;
-        if (f.type === "password" || f.type === "file" || f.type === "hidden") return;
-        seen[label.toLowerCase()] = true;
-        questions.push(label);
-      });
-      if (!questions.length) {
+      units = buildQuestionUnits(resp.fields || []);
+      if (!units.length) {
         throw new Error("No answerable fields found on this tab. Open the application form page first, then try again.");
       }
-      setStatus("Asking your provider to answer " + questions.length + " question(s)...");
+      setStatus("Asking your provider to answer " + units.length + " question(s) (each radio/checkbox group counts once, with its options)...");
       $("outputArea").value = "";
-      return llm(Core.answersMessages(ctx(), questions), {
-        temperature: 0.2,
-        onDelta: function (delta) { $("outputArea").value += delta; }
-      });
+      return generateAnswers(units);
     })
-    .then(function (text) {
-      var parsed = Core.parseJsonLoose(text);
-      var map = Core.answersToMap(parsed);
+    .then(function (map) {
       if (!Object.keys(map).length) throw new Error("The provider reply had no usable answers. Try again with a stronger model.");
       return chrome.storage.local.get("answers").then(function (stored) {
-        var merged = Object.assign({}, stored.answers || {}, map);
-        saveSoon({ answers: merged });
-        $("outputArea").value = questions.map(function (q) {
-          return "Q: " + q + "\nA: " + (map[q] || "(no answer generated)");
+        var learned = learnAnswers(stored.answers || {}, map, units);
+        saveSoon({ answers: learned.answers });
+        $("outputArea").value = units.map(function (u) {
+          var q = u.question + (u.options && u.options.length ? " (options: " + u.options.join(", ") + ")" : "");
+          return "Q: " + q + "\nA: " + (map[u.id] || "(no answer generated)");
         }).join("\n\n");
         lastAction = "screening-answers";
         setStatus("Saved " + Object.keys(map).length + " answer(s) locally. Press Fill application to use them.", "ok");
@@ -489,23 +958,60 @@ $("fillBtn").addEventListener("click", function () {
   setBusy(true);
   setStatus("Filling this page...");
   saveProfile();
+  var noteParts = [];
+  // Agent flow for this page:
+  //  1. Remember anything the user already typed/picked on the page itself.
+  //  2. Ask the provider only for fields neither profile nor saved answers cover.
+  //  3. Fill, then ask the user (in-panel, or highlighted on the page) about
+  //     whatever is still unanswered -- and remember those answers too.
   chrome.storage.local.get("answers")
     .then(function (stored) {
-      return tabMessage({ type: "FILL_FORM", profile: gatherProfile(), answers: stored.answers || {} });
+      var answers = stored.answers || {};
+      return tabMessage({ type: "GET_FORM_FIELDS" })
+        .catch(function () { return null; })
+        .then(function (resp) {
+          var fields = resp && resp.ok && resp.fields ? resp.fields : null;
+          lastUnits = fields ? buildQuestionUnits(fields) : [];
+          return harvestPageAnswers().then(function (harvested) {
+            if (fields && Object.keys(harvested).length) {
+              var learnedPage = learnAnswers(answers, harvested, lastUnits);
+              if (learnedPage.changed) {
+                answers = learnedPage.answers;
+                saveSoon({ answers: answers });
+                noteParts.push("Remembered " + learnedPage.changed + " answer(s) you filled on this page.");
+              } else {
+                answers = learnedPage.answers;
+              }
+            }
+            try { requireApiKey(); }
+            catch (e) { noteParts.push("AI answers skipped: " + e.message); return answers; }
+            if (!fields) return answers;
+            var profile = gatherProfile();
+            var missing = lastUnits.filter(function (u) { return !unitCovered(u, answers, profile); });
+            if (!missing.length) return answers;
+            setStatus("Asking your provider to answer " + missing.length + " field(s) not covered by your profile/saved answers...");
+            $("outputArea").value = "";
+            return generateAnswers(missing)
+              .then(function (map) {
+                if (!Object.keys(map).length) {
+                  noteParts.push("AI returned no usable answers for " + missing.length + " field(s) — I'll ask you about those below.");
+                  return answers;
+                }
+                var learned = learnAnswers(answers, map, lastUnits);
+                saveSoon({ answers: learned.answers });
+                noteParts.push("AI answered " + Object.keys(map).length + " field(s) on this page (including radio/checkbox groups).");
+                return learned.answers;
+              })
+              .catch(function (err) {
+                noteParts.push("AI answers failed (" + err.message + "); I'll ask you about anything still uncovered below.");
+                return answers;
+              });
+          });
+        })
+        .catch(function () { return answers; });
     })
-    .then(function (resp) {
-      if (!resp || !resp.ok) throw new Error("Could not fill this page. Make sure the extension can run on this site (chrome:// and Web Store pages are blocked by Chrome).");
-      var r = resp.result || { filled: [], skipped: [] };
-      var lines = [];
-      lines.push("Filled (" + r.filled.length + "): " + (r.filled.join(", ") || "none"));
-      if (r.skipped.length) {
-        lines.push("", "Skipped — do these yourself:");
-        r.skipped.slice(0, 40).forEach(function (s) { lines.push("- " + s.label + " [" + s.reason + "]"); });
-        if (r.skipped.length > 40) lines.push("- ...and " + (r.skipped.length - 40) + " more");
-      }
-      lines.push("", "Nothing was submitted. Review the page, attach your tailored resume file yourself, then press Next/Submit on the page.");
-      $("fillSummary").textContent = lines.join("\n");
-      setStatus("Fill finished. Review every field before continuing.", "ok");
+    .then(function (answers) {
+      return fillAndShow(answers, noteParts.join(" "));
     })
     .catch(function (err) { setStatus(err.message, "error"); })
     .finally(function () { setBusy(false); });
@@ -607,7 +1113,7 @@ if (chrome.storage && chrome.storage.onChanged) {
 if (!document.querySelector('[role="tab"][aria-selected="true"]')) activateTab("tab-provider", false);
 
 if (chrome.storage && chrome.storage.local) {
-  chrome.storage.local.get(["settings", "profile", "resumeText", "capturedJob", "uiTab", "jobSearch"], function (stored) {
+  chrome.storage.local.get(["settings", "profile", "resumeText", "capturedJob", "uiTab", "jobSearch", "roleSearch"], function (stored) {
     stored = stored || {};
     if (stored.settings) {
       $("providerSelect").value = stored.settings.provider || "groq";
@@ -644,6 +1150,7 @@ if (chrome.storage && chrome.storage.local) {
         });
       }
     }
+    if (stored.roleSearch) renderRoleSuggestions(Core.normalizeRoleSearch(stored.roleSearch));
     refreshJob(true);
   });
 } else {

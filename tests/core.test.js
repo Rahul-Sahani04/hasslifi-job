@@ -122,6 +122,114 @@ const answerMsgs = Core.answersMessages({ profile: {}, resumeText: "", job: {} }
 assert.match(answerMsgs[1].content, /ONLY a JSON array/);
 assert.match(answerMsgs[1].content, /1\. Q1\?/);
 
+// Group units: the AI gets the group question, its exact options, a stable id,
+// and a strict exact-option answer format (one "Yes" per Yes/No group is
+// meaningless; a group question with options is answerable).
+const groupMsgs = Core.answersMessages({ profile: {}, resumeText: "", job: {} }, [
+  {
+    id: "cards[abc][field3]",
+    type: "checkbox",
+    question: "Which industries do you have experience in?",
+    context: "Which industries do you have experience in? Construction IT/Tech",
+    options: ["Construction", "IT/Tech", "Legal"]
+  },
+  {
+    id: "work_auth",
+    type: "radio",
+    question: "Are you authorized to work in this country?",
+    options: ["Yes", "No"]
+  }
+]);
+assert.match(groupMsgs[1].content, /\[id: cards\[abc\]\[field3\]\]/);
+assert.match(groupMsgs[1].content, /options: Construction \| IT\/Tech \| Legal/);
+assert.match(groupMsgs[0].content, /exact option text/);
+assert.match(groupMsgs[0].content, /Never return an '\[ADD:/);
+assert.match(groupMsgs[1].content, /"id": "<exact id>"/);
+
+// answersToMap: id-keyed replies are stored by stable id, question-keyed
+// (legacy) replies still work, and empty/[ADD:] placeholders are dropped so
+// they can never be typed into the form.
+assert.deepStrictEqual(
+  Core.answersToMap([
+    { id: "work_auth", question: "Are you authorized...?", answer: "Yes" },
+    { id: "cards[abc][field3]", question: "Which industries...?", answer: "IT/Tech" },
+    { question: "Legacy?", answer: "old shape" },
+    { id: "empty1", question: "Q?", answer: "  " },
+    { id: "placeholder", question: "Q2?", answer: "[ADD: your notice period]" }
+  ]),
+  { work_auth: "Yes", "cards[abc][field3]": "IT/Tech", "Legacy?": "old shape" }
+);
+
+// "Mobile Hotspot" must not be treated as a phone field (profile phone number
+// filled into a product-interest checkbox), while a real phone label still is.
+assert.strictEqual(Core.matchField("Mobile Hotspot", { phone: "+91-9000000000" }, {}), null);
+assert.strictEqual(Core.matchField("Mobile phone number", { phone: "+91-9000000000" }, {}), "+91-9000000000");
+
+// A Yes/No group's profile value comes from its GROUP question label.
+assert.strictEqual(
+  Core.matchField("Do you require visa sponsorship?", { sponsorship: "No" }, {}),
+  "No"
+);
+assert.strictEqual(
+  Core.matchField("Are you authorized to work in the US?", { workAuthorization: "Yes - US citizen" }, {}),
+  "Yes - US citizen"
+);
+
+// Phrase containment for option matching: multi-select answers list options.
+assert.strictEqual(Core.containsPhrase("IT/Tech, Sales/Lead Generation", "IT/Tech"), true);
+assert.strictEqual(Core.containsPhrase("IT/Tech, Sales/Lead Generation", "Construction"), false);
+assert.strictEqual(Core.containsPhrase("groups", "ups"), false);
+assert.strictEqual(Core.containsPhrase("UPS, Powerbank", "UPS"), true);
+
+// Stored answers are only "usable" for a choice field if they pick an option:
+// exact option text, a Yes/No answer for a Yes/No option, or a multi-select
+// list containing an option. A prose AI sentence matches nothing, which is
+// how the panel knows to ask the user instead of silently leaving it blank.
+assert.strictEqual(Core.answerMatchesOptions(["Yes", "No"], "Yes"), true);
+assert.strictEqual(Core.answerMatchesOptions(["Yes", "No"], "No"), true);
+assert.strictEqual(Core.answerMatchesOptions(["Yes", "No"], "I am authorized to work"), false);
+assert.strictEqual(Core.answerMatchesOptions(["Construction", "IT/Tech"], "IT/Tech"), true);
+assert.strictEqual(Core.answerMatchesOptions(["Construction", "IT/Tech"], "IT/Tech, Legal"), true);
+assert.strictEqual(Core.answerMatchesOptions(["Construction", "IT/Tech"], "I have IT experience"), false);
+assert.strictEqual(Core.answerMatchesOptions(["UPS", "Mobile Hotspot"], "UPS"), true);
+assert.strictEqual(Core.answerMatchesOptions(["United States", "India"], "India"), true);
+assert.strictEqual(Core.answerMatchesOptions([], "Yes"), false);
+assert.strictEqual(Core.answerMatchesOptions(["Yes"], ""), false);
+assert.strictEqual(Core.answerMatchesOptions(["Yes"], null), false);
+
+// Role/keyword suggestions: text-only from the resume, grounded, no invented skills.
+const roleMsgs = Core.roleSearchMessages({
+  profile: { fullName: "Ada Lovelace", location: "London" },
+  resumeText: "Support Engineer at Acme. Zendesk, Salesforce, phone support, Hindi."
+});
+assert.match(roleMsgs[0].content, /Never invent a skill/);
+assert.match(roleMsgs[0].content, /do not inflate seniority/);
+assert.match(roleMsgs[1].content, /ONLY a JSON object/);
+assert.match(roleMsgs[1].content, /Zendesk, Salesforce/);
+assert.match(roleMsgs[1].content, /"roles": \["<job title>"\]/);
+
+// Normalizer: trims, dedupes case-insensitively, caps counts, accepts aliases.
+assert.deepStrictEqual(
+  Core.normalizeRoleSearch({
+    roles: [" Support Engineer ", "support engineer", "", "Customer Success Associate"],
+    keywords: ["Zendesk", " zendesk ", "Salesforce"],
+    location: "  Bengaluru,   India "
+  }),
+  { roles: ["Support Engineer", "Customer Success Associate"], keywords: ["Zendesk", "Salesforce"], location: "Bengaluru, India" }
+);
+assert.deepStrictEqual(
+  Core.normalizeRoleSearch({ titles: ["Analyst"], skills: ["SQL"], extra: "drop" }),
+  { roles: ["Analyst"], keywords: ["SQL"], location: "" }
+);
+const manyRoles = { roles: [], keywords: [] };
+for (let i = 0; i < 9; i++) manyRoles.roles.push("Role " + i);
+for (let i = 0; i < 20; i++) manyRoles.keywords.push("kw" + i);
+const capped = Core.normalizeRoleSearch(manyRoles);
+assert.strictEqual(capped.roles.length, 5);
+assert.strictEqual(capped.keywords.length, 15);
+assert.deepStrictEqual(Core.normalizeRoleSearch(null), { roles: [], keywords: [], location: "" });
+assert.deepStrictEqual(Core.normalizeRoleSearch("nope"), { roles: [], keywords: [], location: "" });
+
 // Resume -> profile extraction: prompt forbids invented/inferred values.
 const extractMsgs = Core.profileExtractMessages("Ada Lovelace\nada@example.com\n5 years experience");
 assert.match(extractMsgs[0].content, /never invent or infer/);

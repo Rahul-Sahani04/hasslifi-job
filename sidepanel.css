@@ -328,6 +328,45 @@ label.check input {
   border-color: var(--ink-muted);
   text-decoration: underline;
 }
+/* AI role/keyword suggestions in the Find tab. */
+.find-suggest-heading {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--ink-muted);
+  margin: 14px 0 8px;
+}
+.suggestions { list-style: none; margin: 0 0 4px; padding: 0; display: grid; gap: 8px; }
+.suggestions:empty { display: none; }
+.suggestions button {
+  width: 100%;
+  justify-content: flex-start;
+  text-align: left;
+  background: var(--surface);
+  border-color: var(--line-strong);
+  color: var(--ink);
+  font-size: 13.5px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.suggestions button:hover { background: var(--surface-subtle); border-color: var(--ink-muted); }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.chips:empty { display: none; }
+.chips button {
+  min-height: 32px;
+  padding: 6px 11px;
+  border-color: var(--line-strong);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.chips button:hover { background: var(--surface-subtle); border-color: var(--ink-muted); }
+.chips button[aria-pressed="true"] {
+  background: var(--accent-subtle);
+  border-color: var(--accent);
+  color: var(--accent-text);
+}
 .visually-hidden {
   position: absolute;
   width: 1px;
@@ -377,6 +416,32 @@ label.check input {
 #statusMsg.ok:not(:empty) { border-left: 3px solid var(--success); }
 #statusMsg { margin: 12px 0 0; }
 #fillSummary { margin-top: 10px; }
+
+/* "Needs your answer": fields neither profile, saved answers, nor the AI could answer. */
+#unansweredBox {
+  margin-top: 14px;
+  border-top: 2px solid var(--line-strong);
+  padding-top: 10px;
+}
+#unansweredBox h3 {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--ink);
+  margin: 0 0 6px;
+}
+.user-q { border-top: 1px solid var(--line); padding: 10px 0 2px; }
+.user-q:first-child { border-top: 0; }
+.user-q-text {
+  font-weight: 600;
+  color: var(--ink);
+  font-size: 13.5px;
+  margin: 0 0 8px;
+  text-wrap: pretty;
+}
+.user-q-context { color: var(--ink-muted); font-size: 12px; margin: 0 0 8px; }
+.user-q-note { color: var(--danger); font-size: 12.5px; margin: 0 0 8px; }
+.user-q .actions { margin-top: 8px; }
+.user-q-focus { min-height: 32px; padding: 6px 10px; font-size: 12.5px; }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {

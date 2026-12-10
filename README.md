@@ -26,10 +26,39 @@ to the provider you choose.
   text returns JSON (name, email, phone, links, location, etc.) and fills the
   profile fields for review. Values are copied only if stated in the resume;
   fields it doesn't state are left unchanged.
-- **Screening answers** — reads the visible form fields on the application page,
-  asks your provider to answer each one, saves answers locally.
+- **Suggest roles & keywords from resume (Find tab)** — text-only: one provider
+  call over the resume text in the Profile tab (plus profile) returns up to 5
+  grounded job titles, 8–12 search keywords copied from the resume (no invented
+  skills, no inflated seniority), and the stated location if any. Clicking a
+  role fills the search box (and Location if blank) and builds the site search
+  links immediately; clicking a keyword chip adds/removes it from the search.
+  Suggestions are saved locally and restored on reopen. No job-description
+  capture is needed for this step.
+- **Screening answers** — reads the visible form fields on the application page
+  and asks your provider to answer them, saved locally keyed by field/group
+  (radio and checkbox groups are asked once, with the group question and its
+  exact options — not once per option like "Yes"/"Construction"; fields with
+  no usable label, e.g. a bare `cards[...][field0]` input, are asked with the
+  surrounding question text/context instead). Answers for choice questions
+  must be the exact option text(s), so they can be matched back reliably.
 - **Autofill** — fills matching inputs/selects/radios/checkboxes from your
-  profile + saved answers, with React-friendly input events. It **never**:
+  profile + saved answers, with React-friendly input events. If a field on
+  the current page is covered by neither, **Fill first asks your provider to
+  answer just those fields** (when an API key is set), saves the answers, and
+  then fills — so a new page of a multi-step form does not need a separate
+  manual step first. Options the answer did not pick are reported as "Not
+  selected", not as fields to do yourself.
+- **Ask-you fallback** — anything still unanswered after profile, saved
+  answers, and the AI (or an AI answer matching no option) is presented in
+  the panel under **Needs your answer**: text questions as text boxes,
+  choice questions with their real options to pick from. You can answer
+  there, or press **Fill this on the page** to have that field highlighted
+  on the application page and fill it yourself. Either way the answer is
+  saved locally — keyed by the field/group id *and* by the question text —
+  and reused next time. Values you type/pick on the page itself are also
+  remembered on the next Fill (or via **Remember what I filled on the
+  page**) before Next, so manual corrections become the saved answer.
+  Sensitive/password/file fields are never harvested or asked. It **never**:
   fills passwords, PAN/Aadhaar/SSN, passport/government ID, bank/card details,
   or captchas; uploads files; or presses Next/Submit/Apply. You review each
   page and advance it yourself, then press Fill again.
@@ -90,9 +119,12 @@ python3 -m json.tool manifest.json > /dev/null
 ```
 
 Then manually in the browser: load unpacked, Test connection with a real key,
-capture a posting, tailor a resume, open any application form → **Answer
-on-page questions** → **Fill application on this page**, and confirm sensitive
-fields stayed empty and nothing auto-submitted.
+capture a posting, tailor a resume, open any application form → **Fill
+application on this page** (it asks the provider about fields your profile/
+saved answers do not cover, including radio/checkbox groups), and confirm
+sensitive fields stayed empty, unpicked options show as "Not selected", and
+nothing auto-submitted. **Answer on-page questions** remains available to
+preview/edit answers before filling.
 
 ## Layout
 
