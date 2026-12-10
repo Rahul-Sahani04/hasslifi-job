@@ -19,6 +19,10 @@ var lastUnanswered = [];
 // Latest AI role/keyword suggestions for the Find tab (persisted locally).
 var lastRoleSearch = { roles: [], keywords: [], location: "" };
 
+// Tracker: jobs the user saved, with status/score/generated outputs per job.
+var savedJobs = [];
+var activeJobId = "";
+
 // Per-provider settings slots (each provider keeps its own key/model/base URL).
 var providerSlots = {
   groq: { apiKey: "", model: "", customBaseUrl: "" },
@@ -72,7 +76,11 @@ function gatherJob() {
     company: $("jobCompanyInput").value.trim(),
     location: $("jobLocationInput").value.trim(),
     url: $("jobUrlInput").value.trim(),
-    description: $("jobDescArea").value
+    description: $("jobDescArea").value,
+    salary: $("jobSalaryInput").value.trim(),
+    datePosted: $("jobPostedInput").value.trim(),
+    employmentType: $("jobTypeInput").value.trim(),
+    workType: $("jobWorkTypeInput").value.trim()
   };
 }
 
@@ -98,6 +106,176 @@ function saveSettings() {
 function saveProfile() { saveSoon({ profile: gatherProfile() }); }
 function saveResume() { saveSoon({ resumeText: $("resumeArea").value }); }
 function saveJob() { saveSoon({ capturedJob: gatherJob() }); }
+
+function persistSavedJobs() { saveSoon({ savedJobs: savedJobs, activeJobId: activeJobId }); }
+
+function fmtDate(v) {
+  if (v == null || v === "") return "";
+  var d = new Date(v);
+  return isNaN(d.getTime()) ? String(v) : d.toLocaleDateString();
+}
+
+// Upsert whatever is currently in the Job tab into the tracker and make it
+// the active job. Returns the saved record, or null if there is no job yet.
+function ensureCurrentJobSaved() {
+  var job = gatherJob();
+  if (!job.title && !job.url && !job.description.trim()) return null;
+  var res = Core.upsertSavedJob(savedJobs, job, Date.now());
+  savedJobs = res.jobs;
+  activeJobId = res.job.id;
+  persistSavedJobs();
+  renderTracker();
+  return res.job;
+}
+
+function findSavedJob(id) {
+  for (var i = 0; i < savedJobs.length; i++) if (savedJobs[i].id === id) return savedJobs[i];
+  return null;
+}
+
+function setSavedJobStatus(id, status) {
+  var job = findSavedJob(id);
+  if (!job || Core.JOB_STATUSES.indexOf(status) < 0) return;
+  job.status = status;
+  job.updatedAt = Date.now();
+  persistSavedJobs();
+  renderTracker();
+}
+
+function loadSavedJob(id) {
+  var job = findSavedJob(id);
+  if (!job) return;
+  activeJobId = id;
+  persistSavedJobs();
+  fillJobFields(job);
+  saveJob();
+  userActivateTab("tab-job", false);
+  setStatus("Loaded “" + (job.title || "job") + "” into the Job tab.", "ok");
+}
+
+$("saveJobBtn").addEventListener("click", function () {
+  var rec = ensureCurrentJobSaved();
+  if (!rec) { setStatus("Capture or paste a job first, then save it.", "error"); return; }
+  setStatus("Saved to Tracker" + (rec.company ? " — " + rec.company : "") + ". Find it in the Tracker tab.", "ok");
+});
+
+function csvEscape(v) {
+  var s = String(v == null ? "" : v);
+  return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+}
+
+$("exportJobsBtn").addEventListener("click", function () {
+  if (!savedJobs.length) { setStatus("No saved jobs to export yet.", "error"); return; }
+  var head = ["title", "company", "location", "url", "salary", "datePosted", "employmentType", "workType", "status", "score", "savedAt", "notes", "outputCount"];
+  var lines = [head.join(",")];
+  savedJobs.forEach(function (j) {
+    lines.push([
+      j.title, j.company, j.location, j.url, j.salary, j.datePosted, j.employmentType,
+      j.workType, j.status, j.score == null ? "" : j.score,
+      j.createdAt ? new Date(j.createdAt).toISOString() : "", j.notes || "",
+      Array.isArray(j.outputs) ? j.outputs.length : 0
+    ].map(csvEscape).join(","));
+  });
+  var blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8" });
+  var a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "rezifi-jobs.csv";
+  a.click();
+  setTimeout(function () { URL.revokeObjectURL(a.href); }, 2000);
+  setStatus("Exported " + savedJobs.length + " job(s) to rezifi-jobs.csv.", "ok");
+});
+
+function renderTracker() {
+  var list = $("trackerList");
+  if (!list) return;
+  if ($("trackerEmpty")) $("trackerEmpty").hidden = savedJobs.length > 0;
+  list.innerHTML = "";
+  savedJobs.forEach(function (job) {
+    var card = panelEl("div", "tracker-card");
+    card.appendChild(panelEl("p", "tracker-title",
+      (job.title || "(untitled)") + (job.company ? " — " + job.company : "")));
+    var meta = [
+      job.location, job.salary, job.employmentType, job.workType,
+      job.datePosted ? "posted " + fmtDate(job.datePosted) : "",
+      job.createdAt ? "saved " + fmtDate(job.createdAt) : "",
+      job.score != null ? "score " + job.score + "/100" : ""
+    ].filter(Boolean).join(" · ");
+    if (meta) card.appendChild(panelEl("p", "tracker-meta", meta));
+
+    var statusLabel = panelEl("label", null, "Status");
+    var sel = document.createElement("select");
+    sel.setAttribute("aria-label", "Application status for " + (job.title || "job"));
+    Core.JOB_STATUSES.forEach(function (st) {
+      var opt = document.createElement("option");
+      opt.value = st;
+      opt.textContent = Core.JOB_STATUS_LABELS[st] || st;
+      if (job.status === st) opt.selected = true;
+      sel.appendChild(opt);
+    });
+    sel.addEventListener("change", function () { setSavedJobStatus(job.id, sel.value); });
+    statusLabel.appendChild(sel);
+    card.appendChild(statusLabel);
+
+    var notesLabel = panelEl("label", null, "Notes");
+    var notes = document.createElement("textarea");
+    notes.rows = 2;
+    notes.value = job.notes || "";
+    notes.placeholder = "Notes (deadline, referral, …)";
+    notes.setAttribute("aria-label", "Notes for " + (job.title || "job"));
+    notes.addEventListener("change", function () {
+      job.notes = notes.value.slice(0, 2000);
+      job.updatedAt = Date.now();
+      persistSavedJobs();
+    });
+    notesLabel.appendChild(notes);
+    card.appendChild(notesLabel);
+
+    if (Array.isArray(job.outputs) && job.outputs.length) {
+      card.appendChild(panelEl("p", "tracker-meta", "Generated outputs:"));
+      var outWrap = panelEl("div", "actions");
+      job.outputs.slice().reverse().forEach(function (out) {
+        var btn = panelEl("button", "btn-secondary tracker-out",
+          out.kind + " · " + fmtDate(out.createdAt));
+        btn.type = "button";
+        btn.addEventListener("click", function () {
+          $("outputArea").value = out.text;
+          lastAction = out.kind;
+          updateDownloadButton();
+          userActivateTab("tab-generate", false);
+          setStatus("Loaded saved " + out.kind + " for “" + (job.title || "job") + "”.", "ok");
+        });
+        outWrap.appendChild(btn);
+      });
+      card.appendChild(outWrap);
+    }
+
+    var acts = panelEl("div", "actions");
+    var loadBtn = panelEl("button", "btn-secondary", "Load in Job tab");
+    loadBtn.type = "button";
+    loadBtn.addEventListener("click", function () { loadSavedJob(job.id); });
+    acts.appendChild(loadBtn);
+    if (job.url) {
+      var link = panelEl("a", "tracker-open", "Open posting");
+      link.href = job.url;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      acts.appendChild(link);
+    }
+    var delBtn = panelEl("button", "btn-secondary tracker-delete", "Delete");
+    delBtn.type = "button";
+    delBtn.addEventListener("click", function () {
+      if (!confirm("Delete “" + (job.title || "this job") + "” from the Tracker? Its saved outputs go too.")) return;
+      savedJobs = savedJobs.filter(function (j) { return j.id !== job.id; });
+      if (activeJobId === job.id) activeJobId = "";
+      persistSavedJobs();
+      renderTracker();
+      setStatus("Removed from Tracker.", "ok");
+    });
+    acts.appendChild(delBtn);
+    card.appendChild(acts);
+    list.appendChild(card);
+  });
+}
 
 function renderProviderOptions() {
   var settings = gatherSettings();
@@ -163,11 +341,14 @@ function tabMessage(msg) {
 
 function fillJobFields(job) {
   if (!job) return;
-  if (job.title) $("jobTitleInput").value = job.title;
-  if (job.company) $("jobCompanyInput").value = job.company;
-  if (job.location) $("jobLocationInput").value = job.location;
-  if (job.url) $("jobUrlInput").value = job.url;
-  if (job.description) $("jobDescArea").value = job.description;
+  var map = {
+    title: "jobTitleInput", company: "jobCompanyInput", location: "jobLocationInput",
+    url: "jobUrlInput", description: "jobDescArea", salary: "jobSalaryInput",
+    datePosted: "jobPostedInput", employmentType: "jobTypeInput", workType: "jobWorkTypeInput"
+  };
+  Object.keys(map).forEach(function (k) {
+    if (job[k] != null) $(map[k]).value = job[k];
+  });
 }
 
 function refreshJob(silent) {
@@ -564,6 +745,18 @@ function runGeneration(kind, messages, options) {
     .then(function (text) {
       if (kind === "tailored-resume") text = Core.stripCodeFence(text);
       $("outputArea").value = text;
+      // Attach this output (and any parsed match score) to the saved job.
+      var rec = ensureCurrentJobSaved();
+      if (rec) {
+        if (kind === "match-analysis") {
+          var score = Core.parseMatchScore(text);
+          if (score != null) { rec.score = score; rec.updatedAt = Date.now(); }
+        }
+        var appended = Core.appendSavedOutput(savedJobs, rec.id, { kind: kind, text: text }, Date.now());
+        if (appended.changed) savedJobs = appended.jobs;
+        persistSavedJobs();
+        renderTracker();
+      }
       lastAction = kind;
       updateDownloadButton();
       setStatus(
@@ -606,6 +799,32 @@ $("tailorBtn").addEventListener("click", function () {
 $("coverBtn").addEventListener("click", function () {
   try { requireApiKey(); requireJobAndResume(true); } catch (e) { setStatus(e.message, "error"); return; }
   runGeneration("cover-letter", Core.coverMessages(ctx()), { temperature: 0.5 });
+});
+
+// Deterministic ATS check: no provider call. Compares JD terms against the
+// resume text and lists present vs missing, weighted by JD frequency.
+$("keywordBtn").addEventListener("click", function () {
+  var job = gatherJob();
+  var resume = $("resumeArea").value;
+  var box = $("keywordResults");
+  if (!job.description.trim()) { setStatus("Add a job description first (capture the tab or paste it).", "error"); return; }
+  if (!resume.trim()) { setStatus("Add your resume text in the Profile tab first.", "error"); return; }
+  var cov = Core.keywordCoverage(resume, job.description);
+  box.innerHTML = "";
+  box.appendChild(panelEl("p", "kw-coverage",
+    "Keyword coverage: " + cov.coverage + "% (" + cov.present.length + " of " + cov.checked.length + " checked terms in your resume)"));
+  function kwList(heading, terms, cls) {
+    if (!terms.length) return;
+    box.appendChild(panelEl("p", "tracker-meta", heading));
+    var wrap = panelEl("div", "chips");
+    terms.forEach(function (t) { wrap.appendChild(panelEl("span", "kw-chip " + cls, t)); });
+    box.appendChild(wrap);
+  }
+  kwList("In your resume:", cov.present, "kw-present");
+  kwList("Missed — add only if true:", cov.missing, "kw-missing");
+  box.appendChild(panelEl("p", "hint",
+    "Local check only — no AI call. “Missed” terms are worth adding only where you genuinely have that experience; never claim a skill you don't have."));
+  setStatus("Keyword coverage " + cov.coverage + "% — details in the Generate tab.", "ok");
 });
 
 // Turn the flat field list from the content script into answer units the
@@ -1165,7 +1384,7 @@ PROFILE_FIELDS.forEach(function (k) {
   if (el) el.addEventListener("input", saveProfile);
 });
 $("resumeArea").addEventListener("input", saveResume);
-["jobTitleInput", "jobCompanyInput", "jobLocationInput", "jobUrlInput", "jobDescArea"].forEach(function (id) {
+["jobTitleInput", "jobCompanyInput", "jobLocationInput", "jobUrlInput", "jobDescArea", "jobSalaryInput", "jobPostedInput", "jobTypeInput", "jobWorkTypeInput"].forEach(function (id) {
   $(id).addEventListener("input", saveJob);
 });
 
@@ -1183,7 +1402,7 @@ if (chrome.storage && chrome.storage.onChanged) {
 if (!document.querySelector('[role="tab"][aria-selected="true"]')) activateTab("tab-provider", false);
 
 if (chrome.storage && chrome.storage.local) {
-  chrome.storage.local.get(["settings", "settingsByProvider", "profile", "resumeText", "capturedJob", "uiTab", "jobSearch", "roleSearch"], function (stored) {
+  chrome.storage.local.get(["settings", "settingsByProvider", "profile", "resumeText", "capturedJob", "uiTab", "jobSearch", "roleSearch", "savedJobs", "activeJobId"], function (stored) {
     stored = stored || {};
     // Per-provider slots; the legacy flat settings seed their provider's slot
     // on first load after upgrading (see Core.normalizeSettingsByProvider).
@@ -1223,6 +1442,16 @@ if (chrome.storage && chrome.storage.local) {
       }
     }
     if (stored.roleSearch) renderRoleSuggestions(Core.normalizeRoleSearch(stored.roleSearch));
+    if (Array.isArray(stored.savedJobs)) {
+      savedJobs = stored.savedJobs.filter(function (j) { return j && typeof j === "object"; })
+        .map(function (j) {
+          j.outputs = Array.isArray(j.outputs) ? j.outputs : [];
+          if (Core.JOB_STATUSES.indexOf(j.status) < 0) j.status = "saved";
+          return j;
+        });
+    }
+    activeJobId = String(stored.activeJobId || "");
+    renderTracker();
     refreshJob(true);
   });
 } else {

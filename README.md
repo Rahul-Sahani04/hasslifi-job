@@ -17,8 +17,20 @@ to the provider you choose.
 - **Job capture** — content script extracts title/company/location/description
   (JSON-LD `JobPosting` first, then page text) from the current tab. Anything
   Chrome blocks can be pasted into the panel manually.
+- **Richer capture** — besides title/company/location, the Job tab shows salary,
+  posted date, employment type, and remote/hybrid/on-site when the posting's
+  JSON-LD carries them (all editable).
+- **Tracker** — "Save job to Tracker" keeps postings locally with an application
+  status (saved/applied/interviewing/offer/rejected/skipped), notes, match
+  score, and every text you generate for that job (cover letter, tailored
+  `.tex`, analysis) to reload later. Jobs dedupe by URL (or title+company).
+  Export to CSV for backup. Re-saving never resets status/score/outputs.
 - **Match analysis** — score, strong matches, gaps, and ATS keywords, grounded
-  in your resume only.
+  in your resume only. The numeric score is also stored on the Tracker card.
+- **ATS keyword coverage (no AI)** — a local, deterministic check in the
+  Generate tab: terms and phrases from the job description that do (or don't)
+  appear in your resume text, frequency-weighted, with a coverage %. No
+  provider call and no quota used.
 - **Tailor resume** — rewrites your resume text toward the job's keywords as
   **LaTeX code** (complete `.tex`, using the sample template skeleton in
   `docs/My-sample-latex-resume.md`: `\employer`, `\project`, `\techstack`,

@@ -23,6 +23,10 @@ chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
       location: String(msg.job.location || "").slice(0, 200),
       url: String(msg.job.url || "").slice(0, 2048),
       description: String(msg.job.description || "").slice(0, 20000),
+      salary: String(msg.job.salary || "").slice(0, 120),
+      datePosted: String(msg.job.datePosted || "").slice(0, 60),
+      employmentType: String(msg.job.employmentType || "").slice(0, 120),
+      workType: String(msg.job.workType || "").slice(0, 120),
       capturedAt: Date.now()
     };
     chrome.storage.local.set({ capturedJob: job }, function () {

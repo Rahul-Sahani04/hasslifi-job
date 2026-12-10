@@ -95,12 +95,25 @@
         "main"
       ]);
     if (!description) description = textOf(document.body).slice(0, 16000);
+    var typeRaw = (ld && ld.employmentType) || "";
+    var employmentType = (Array.isArray(typeRaw) ? typeRaw.join(", ") : String(typeRaw || ""))
+      .replace(/_/g, " ").replace(/\s+/g, " ").trim();
+    var workTypeRaw = String((ld && ld.jobLocationType) || "").trim();
+    var workType = workTypeRaw || (ld && ld.applicantLocationRequirements ? "Remote" : "");
+    var salary = "";
+    if (Core.formatSalary && ld && ld.baseSalary != null) {
+      try { salary = Core.formatSalary(ld.baseSalary); } catch (e) { salary = ""; }
+    }
     return {
       title: String(title || "").slice(0, 300),
       company: String(company || "").slice(0, 200),
       location: String(location || "").slice(0, 200),
-      url: window.location.href || "",
-      description: String(description || "").slice(0, 20000)
+      url: (ld && ld.url) || window.location.href || "",
+      description: String(description || "").slice(0, 20000),
+      salary: String(salary || "").slice(0, 120),
+      datePosted: String((ld && ld.datePosted) || "").slice(0, 60),
+      employmentType: employmentType.slice(0, 120),
+      workType: String(workType || "").slice(0, 120)
     };
   }
 

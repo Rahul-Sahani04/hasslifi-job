@@ -325,4 +325,55 @@ assert.deepStrictEqual(
 assert.strictEqual(Core.normalizeProfile(null).email, "");
 assert.strictEqual(Core.PROFILE_KEYS.length, 14);
 
+// formatSalary: JSON-LD MonetaryAmount shapes
+assert.strictEqual(
+  Core.formatSalary({ currency: "USD", value: { minValue: 80000, maxValue: 120000, unitText: "YEAR" } }),
+  "USD 80,000–120,000/year"
+);
+assert.strictEqual(Core.formatSalary({ value: { value: 5000, unitText: "MONTH" } }), "5,000/month");
+assert.strictEqual(Core.formatSalary("£40,000"), "£40,000");
+assert.strictEqual(Core.formatSalary(null), "");
+assert.strictEqual(Core.formatSalary({ value: {} }), "");
+
+// parseMatchScore: analyze output wording, clamped
+assert.strictEqual(Core.parseMatchScore("Match score: 85/100\nStrong matches:"), 85);
+assert.strictEqual(Core.parseMatchScore("Match score: 120/100"), 100);
+assert.strictEqual(Core.parseMatchScore("no score here"), null);
+assert.strictEqual(Core.parseMatchScore(""), null);
+
+// keywordCoverage: deterministic, frequency-weighted, phrases included
+const jdText = "We need react react node.js postgresql Kubernetes. Machine learning experience with machine learning pipelines. Python python python.";
+const cov = Core.keywordCoverage("Built react and node.js apps with postgresql. Machine learning pipelines.", jdText);
+assert.ok(cov.present.indexOf("react") >= 0, "react present");
+assert.ok(cov.present.indexOf("machine learning") >= 0, "phrase present");
+assert.ok(cov.missing.indexOf("python") >= 0, "python missing");
+assert.ok(cov.missing.indexOf("kubernetes") >= 0, "freq-1 proper term checked and missing");
+assert.ok(cov.coverage > 0 && cov.coverage < 100, "coverage between");
+assert.strictEqual(Core.keywordCoverage("", "").coverage, 0);
+assert.deepStrictEqual(Core.keywordCoverage("react react", "").checked, []);
+assert.ok(Core.extractKeywords(jdText, 3).length <= 3);
+
+// upsertSavedJob: insert, then update by URL preserving status/outputs/score
+const up1 = Core.upsertSavedJob([], { title: "Engineer", company: "Acme", url: "https://x.com/j/1#apply" }, 1000);
+assert.strictEqual(up1.inserted, true);
+assert.strictEqual(up1.jobs.length, 1);
+assert.strictEqual(up1.jobs[0].status, "saved");
+const up2 = Core.upsertSavedJob(up1.jobs, { title: "Engineer", company: "Acme", url: "https://x.com/j/1", salary: "USD 100,000/year" }, 2000);
+assert.strictEqual(up2.inserted, false);
+assert.strictEqual(up2.jobs.length, 1);
+assert.strictEqual(up2.jobs[0].salary, "USD 100,000/year");
+assert.strictEqual(up2.jobs[0].createdAt, 1000);
+assert.strictEqual(up2.jobs[0].updatedAt, 2000);
+// title+company identity when no URL; empty fields never erase
+const up3 = Core.upsertSavedJob(up2.jobs, { title: "Engineer", company: "Acme", url: "", salary: "" }, 3000);
+assert.strictEqual(up3.jobs.length, 1);
+assert.strictEqual(up3.jobs[0].salary, "USD 100,000/year");
+// outputs append + cap bookkeeping
+const ap1 = Core.appendSavedOutput(up3.jobs, up3.job.id, { kind: "cover-letter", text: "Dear Acme…" }, 4000);
+assert.strictEqual(ap1.changed, true);
+assert.strictEqual(ap1.jobs[0].outputs.length, 1);
+assert.strictEqual(ap1.jobs[0].outputs[0].kind, "cover-letter");
+assert.strictEqual(Core.appendSavedOutput(ap1.jobs, "nope", { kind: "x", text: "y" }, 5000).changed, false);
+assert.strictEqual(Core.appendSavedOutput(ap1.jobs, up3.job.id, { kind: "x", text: "  " }, 5000).changed, false);
+
 console.log("core.test.js: all passed");

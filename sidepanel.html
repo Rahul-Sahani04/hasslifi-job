@@ -21,6 +21,7 @@
           <button type="button" role="tab" id="tab-provider" class="tab" aria-controls="panel-provider" aria-selected="true" title="AI provider">Provider</button>
           <button type="button" role="tab" id="tab-find" class="tab" aria-controls="panel-find" aria-selected="false" tabindex="-1" title="Find jobs">Find</button>
           <button type="button" role="tab" id="tab-job" class="tab" aria-controls="panel-job" aria-selected="false" tabindex="-1" title="Job on this tab">Job</button>
+          <button type="button" role="tab" id="tab-tracker" class="tab" aria-controls="panel-tracker" aria-selected="false" tabindex="-1" title="Saved jobs and applications">Tracker</button>
           <button type="button" role="tab" id="tab-profile" class="tab" aria-controls="panel-profile" aria-selected="false" tabindex="-1" title="Your profile">Profile</button>
           <button type="button" role="tab" id="tab-generate" class="tab" aria-controls="panel-generate" aria-selected="false" tabindex="-1" title="Generate">Generate</button>
           <button type="button" role="tab" id="tab-autofill" class="tab" aria-controls="panel-autofill" aria-selected="false" tabindex="-1" title="Autofill this page">Fill</button>
@@ -102,9 +103,29 @@
         <label for="jobCompanyInput">Company <input id="jobCompanyInput" name="jobCompany" autocomplete="off" /></label>
         <label for="jobLocationInput">Location <input id="jobLocationInput" name="jobLocation" autocomplete="off" /></label>
         <label for="jobUrlInput">URL <input id="jobUrlInput" name="jobUrl" inputmode="url" spellcheck="false" autocomplete="off" /></label>
+        <div class="grid">
+          <label for="jobSalaryInput">Salary (from posting, if listed) <input id="jobSalaryInput" name="jobSalary" autocomplete="off" placeholder="e.g. USD 80000–120000/year" /></label>
+          <label for="jobPostedInput">Date posted <input id="jobPostedInput" name="jobPosted" autocomplete="off" placeholder="from posting JSON-LD" /></label>
+          <label for="jobTypeInput">Employment type <input id="jobTypeInput" name="jobType" autocomplete="off" placeholder="Full-time" /></label>
+          <label for="jobWorkTypeInput">Work type <input id="jobWorkTypeInput" name="jobWorkType" autocomplete="off" placeholder="Remote / Hybrid / On-site" /></label>
+        </div>
+        <div class="actions">
+          <button id="saveJobBtn" class="btn-primary" type="button">Save job to Tracker</button>
+        </div>
+        <p class="hint" id="saveJobHint">Saving keeps this posting, its application status, match score, and everything you generate for it in the Tracker tab — stored only in this browser.</p>
         <label for="jobDescArea">Description (auto-captured, or paste it here)
           <textarea id="jobDescArea" name="jobDescription" rows="9" placeholder="Open a job posting, then press Capture. If Chrome blocks reading the page, paste the posting text here."></textarea>
         </label>
+      </section>
+
+      <section role="tabpanel" id="panel-tracker" class="panel" aria-labelledby="tab-tracker" tabindex="0" hidden>
+        <h2>Tracker — saved jobs</h2>
+        <p class="hint">Jobs you save from the Job tab (or generate against) appear here with their status, match score, and generated outputs. Everything stays in this browser; export a CSV backup any time.</p>
+        <div class="actions">
+          <button id="exportJobsBtn" class="btn-secondary" type="button">Export jobs CSV</button>
+        </div>
+        <div id="trackerList"></div>
+        <p class="hint" id="trackerEmpty">No saved jobs yet. Capture a posting in the Job tab, then press “Save job to Tracker”.</p>
       </section>
 
       <section role="tabpanel" id="panel-profile" class="panel" aria-labelledby="tab-profile" tabindex="0" hidden>
@@ -144,6 +165,10 @@
           <button id="answersBtn" class="btn-secondary" type="button">Answer on-page questions</button>
         </div>
         <p class="hint">Answers are generated from the visible form fields on the current tab, saved locally, and reused by Fill.</p>
+        <div class="actions">
+          <button id="keywordBtn" class="btn-secondary" type="button">Check ATS keyword coverage (no AI)</button>
+        </div>
+        <div id="keywordResults" aria-live="polite"></div>
         <label for="outputArea">Output
           <textarea id="outputArea" class="output" name="output" rows="12" placeholder="Generated text appears here. Edit it before copying or downloading."></textarea>
         </label>
