@@ -56,7 +56,7 @@
         <p class="hint">AI suggestions use only your resume <strong>text</strong> from the Profile tab (paste it, or upload a <code>.txt</code>/<code>.md</code> file there) plus your profile — sent only to your chosen provider. Roles and keywords are grounded in that text; no skills are invented.</p>
         <button id="roleSearchBtn" class="btn-secondary" type="button">Suggest roles &amp; keywords from my resume</button>
         <div id="roleSearchResults" hidden>
-          <h3 class="find-suggest-heading">Suggested roles — click to search</h3>
+          <h3 class="find-suggest-heading">Suggested roles — click to select one or more</h3>
           <ul id="roleSuggestions" class="suggestions"></ul>
           <h3 class="find-suggest-heading">Keywords — click to add/remove</h3>
           <div id="keywordSuggestions" class="chips"></div>
@@ -72,6 +72,7 @@
           <select id="searchRecencySelect" name="searchRecency">
             <option value="any">Any time</option>
             <option value="day">Past day</option>
+            <option value="3days">Last 3 days</option>
             <option value="week" selected>Past week</option>
             <option value="month">Past month</option>
           </select>

@@ -335,23 +335,15 @@ label.check input {
   color: var(--ink-muted);
   margin: 14px 0 8px;
 }
-.suggestions { list-style: none; margin: 0 0 4px; padding: 0; display: grid; gap: 8px; }
+/* Roles and keywords are both small pickable chips: click toggles the
+   phrase in/out of the search box, so several roles can be selected at once. */
+.suggestions { list-style: none; margin: 0 0 4px; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
 .suggestions:empty { display: none; }
-.suggestions button {
-  width: 100%;
-  justify-content: flex-start;
-  text-align: left;
-  background: var(--surface);
-  border-color: var(--line-strong);
-  color: var(--ink);
-  font-size: 13.5px;
-  font-weight: 600;
-  overflow-wrap: anywhere;
-}
-.suggestions button:hover { background: var(--surface-subtle); border-color: var(--ink-muted); }
+.suggestions li { margin: 0; }
 .chips { display: flex; flex-wrap: wrap; gap: 8px; }
 .chips:empty { display: none; }
-.chips button {
+.suggestions button, .chips button {
+  margin: 0;
   min-height: 32px;
   padding: 6px 11px;
   border-color: var(--line-strong);
@@ -360,9 +352,10 @@ label.check input {
   color: var(--ink);
   font-size: 12.5px;
   font-weight: 600;
+  overflow-wrap: anywhere;
 }
-.chips button:hover { background: var(--surface-subtle); border-color: var(--ink-muted); }
-.chips button[aria-pressed="true"] {
+.suggestions button:hover, .chips button:hover { background: var(--surface-subtle); border-color: var(--ink-muted); }
+.suggestions button[aria-pressed="true"], .chips button[aria-pressed="true"] {
   background: var(--accent-subtle);
   border-color: var(--accent);
   color: var(--accent-text);

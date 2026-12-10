@@ -29,9 +29,12 @@ to the provider you choose.
 - **Suggest roles & keywords from resume (Find tab)** — text-only: one provider
   call over the resume text in the Profile tab (plus profile) returns up to 5
   grounded job titles, 8–12 search keywords copied from the resume (no invented
-  skills, no inflated seniority), and the stated location if any. Clicking a
-  role fills the search box (and Location if blank) and builds the site search
-  links immediately; clicking a keyword chip adds/removes it from the search.
+  skills, no inflated seniority), and the stated location if any. Roles and
+  keywords render as small pickable chips: clicking toggles the phrase in/out
+  of the search box, so several roles can be selected together (selecting a
+  role also fills Location if blank), and the site search links rebuild on
+  every pick. The recency filter includes **Last 3 days** (Indeed `fromage=3`,
+  LinkedIn `f_TPR=r259200`, Glassdoor `fromAge=3`, Google custom date range).
   Suggestions are saved locally and restored on reopen. No job-description
   capture is needed for this step.
 - **Screening answers** — reads the visible form fields on the application page

@@ -282,7 +282,13 @@ function googleQueryFor(sites, keywords, location) {
 function googleSearchUrl(query, recency) {
   var url = "https://www.google.com/search?q=" + encodeURIComponent(query);
   if (recency === "day") url += "&tbs=qdr:d";
-  else if (recency === "week") url += "&tbs=qdr:w";
+  else if (recency === "3days") {
+    // Google has no "past 3 days" qdr preset; use a custom date range
+    // (cdr:1,cd2:<start>,cd3:<end>) from 3 days ago through today.
+    function fmt(d) { return (d.getMonth() + 1) + "/" + d.getDate() + "/" + d.getFullYear(); }
+    var now = new Date();
+    url += "&tbs=cdr:1,cd2:" + fmt(new Date(now.getTime() - 3 * 86400000)) + ",cd3:" + fmt(now);
+  } else if (recency === "week") url += "&tbs=qdr:w";
   else if (recency === "month") url += "&tbs=qdr:m";
   return url;
 }
@@ -295,16 +301,16 @@ function directSearchUrl(site, keywords, location, recency) {
       url = "https://www.indeed.com/jobs?q=" + k;
       if (location) url += "&l=" + encodeURIComponent(location);
       url += "&sort=date";
-      if (recency !== "any") url += "&fromage=" + (recency === "day" ? 1 : recency === "week" ? 7 : 30);
+      if (recency !== "any") url += "&fromage=" + (recency === "day" ? 1 : recency === "3days" ? 3 : recency === "week" ? 7 : 30);
       return url;
     case "linkedin":
       url = "https://www.linkedin.com/jobs/search/?keywords=" + k;
       if (location) url += "&location=" + encodeURIComponent(location);
-      if (recency !== "any") url += "&f_TPR=" + (recency === "day" ? "r86400" : recency === "week" ? "r604800" : "r2592000");
+      if (recency !== "any") url += "&f_TPR=" + (recency === "day" ? "r86400" : recency === "3days" ? "r259200" : recency === "week" ? "r604800" : "r2592000");
       return url;
     case "glassdoor":
       url = "https://www.glassdoor.com/Job/jobs.htm?sc.keyword=" + k + "&sortBy=date";
-      if (recency !== "any") url += "&fromAge=" + (recency === "day" ? 1 : recency === "week" ? 7 : 30);
+      if (recency !== "any") url += "&fromAge=" + (recency === "day" ? 1 : recency === "3days" ? 3 : recency === "week" ? 7 : 30);
       return url;
     case "wellfound":
       return "https://wellfound.com/jobs?search=" + k;
@@ -365,39 +371,43 @@ function keywordIsActive(keyword) {
   return !!cur && cur.indexOf(String(keyword).trim().toLowerCase()) >= 0;
 }
 
-function refreshKeywordChips() {
-  var list = $("keywordSuggestions");
-  if (!list) return;
-  Array.prototype.forEach.call(list.querySelectorAll("button"), function (btn) {
-    btn.setAttribute("aria-pressed", keywordIsActive(btn.getAttribute("data-keyword") || "") ? "true" : "false");
+function refreshSuggestionChips() {
+  ["roleSuggestions", "keywordSuggestions"].forEach(function (id) {
+    var list = $(id);
+    if (!list) return;
+    Array.prototype.forEach.call(list.querySelectorAll("button"), function (btn) {
+      btn.setAttribute("aria-pressed", keywordIsActive(btn.getAttribute("data-keyword") || "") ? "true" : "false");
+    });
   });
 }
 
-// Clicking a suggested role fills the search box with it (plus the resume's
-// location if Location is still blank) and builds the site search links.
-function applySuggestedRole(role) {
-  $("searchKeywordsInput").value = role;
-  if (lastRoleSearch.location && !$("searchLocationInput").value.trim()) {
-    $("searchLocationInput").value = lastRoleSearch.location;
+// Roles and keywords toggle the same way: click adds the phrase to the
+// search box, click again removes it -- so several roles (and keywords) can
+// be selected together. Selecting a role also fills Location from the
+// resume when that is still blank. Links rebuild on every toggle.
+function toggleSearchPhrase(phrase, btn) {
+  var input = $("searchKeywordsInput");
+  var cur = input.value.trim();
+  if (keywordIsActive(phrase)) {
+    input.value = cur.replace(new RegExp(escapeRegExp(phrase), "i"), "").replace(/\s+/g, " ").trim();
+  } else {
+    input.value = cur ? cur + " " + phrase : phrase;
+    if (btn && btn.getAttribute("data-role") === "true" && lastRoleSearch.location && !$("searchLocationInput").value.trim()) {
+      $("searchLocationInput").value = lastRoleSearch.location;
+    }
   }
   saveJobSearch();
-  refreshKeywordChips();
-  renderSearchResults();
+  refreshSuggestionChips();
+  if (input.value.trim()) renderSearchResults();
+  else $("searchResults").innerHTML = "";
 }
 
 function toggleSuggestedKeyword(keyword, btn) {
-  var input = $("searchKeywordsInput");
-  var cur = input.value.trim();
-  if (keywordIsActive(keyword)) {
-    input.value = cur.replace(new RegExp(escapeRegExp(keyword), "i"), "").replace(/\s+/g, " ").trim();
-    if (btn) btn.setAttribute("aria-pressed", "false");
-  } else {
-    input.value = cur ? cur + " " + keyword : keyword;
-    if (btn) btn.setAttribute("aria-pressed", "true");
-  }
-  saveJobSearch();
-  if (input.value.trim()) renderSearchResults();
-  else $("searchResults").innerHTML = "";
+  toggleSearchPhrase(keyword, btn);
+}
+
+function toggleSuggestedRole(role, btn) {
+  toggleSearchPhrase(role, btn);
 }
 
 function renderRoleSuggestions(suggested) {
@@ -413,9 +423,11 @@ function renderRoleSuggestions(suggested) {
     var item = document.createElement("li");
     var btn = document.createElement("button");
     btn.type = "button";
-    btn.className = "btn-secondary";
     btn.textContent = role;
-    btn.addEventListener("click", function () { applySuggestedRole(role); });
+    btn.setAttribute("data-keyword", role);
+    btn.setAttribute("data-role", "true");
+    btn.setAttribute("aria-pressed", keywordIsActive(role) ? "true" : "false");
+    btn.addEventListener("click", function () { toggleSuggestedRole(role, btn); });
     item.appendChild(btn);
     rolesList.appendChild(item);
   });
@@ -431,8 +443,8 @@ function renderRoleSuggestions(suggested) {
   var note = $("roleSearchNote");
   if (note) {
     note.textContent = lastRoleSearch.location
-      ? "Location from your resume: " + lastRoleSearch.location + " (used when you click a role and Location is blank). Suggestions are saved locally and restored next time."
-      : "Click a role to search it, then click keywords to add/remove them from the search. Suggestions are saved locally and restored next time.";
+      ? "Location from your resume: " + lastRoleSearch.location + " (used when you select a role and Location is blank). Click roles and keywords to select several at once; click again to remove. Suggestions are saved locally and restored next time."
+      : "Click roles and keywords to select several at once; click again to remove. Suggestions are saved locally and restored next time.";
   }
   saveSoon({ roleSearch: lastRoleSearch });
 }
@@ -458,7 +470,7 @@ $("roleSearchBtn").addEventListener("click", function () {
         $("searchLocationInput").value = suggested.location;
         saveJobSearch();
       }
-      setStatus("Suggestions ready below, from your resume text. Click a role to search it; click keywords to add/remove them.", "ok");
+      setStatus("Suggestions ready below, from your resume text. Click to select one or more roles/keywords — search links rebuild as you pick.", "ok");
     })
     .catch(function (err) { setStatus(err.message, "error"); })
     .finally(function () { setBusy(false); });
@@ -1140,7 +1152,7 @@ if (chrome.storage && chrome.storage.local) {
       var savedSearch = stored.jobSearch;
       if (savedSearch.keywords) $("searchKeywordsInput").value = savedSearch.keywords;
       if (savedSearch.location) $("searchLocationInput").value = savedSearch.location;
-      if (["any", "day", "week", "month"].indexOf(savedSearch.recency) >= 0) {
+      if (["any", "day", "3days", "week", "month"].indexOf(savedSearch.recency) >= 0) {
         $("searchRecencySelect").value = savedSearch.recency;
       }
       if (Array.isArray(savedSearch.sites)) {
