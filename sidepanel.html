@@ -18,11 +18,12 @@
     <main id="main" tabindex="-1">
       <nav class="tabs" aria-label="Panel sections">
         <div role="tablist" id="panelTabs" aria-label="Rezifi panel sections">
-          <button type="button" role="tab" id="tab-provider" class="tab" aria-controls="panel-provider" aria-selected="true">Provider</button>
-          <button type="button" role="tab" id="tab-job" class="tab" aria-controls="panel-job" aria-selected="false" tabindex="-1">Job</button>
-          <button type="button" role="tab" id="tab-profile" class="tab" aria-controls="panel-profile" aria-selected="false" tabindex="-1">Profile</button>
-          <button type="button" role="tab" id="tab-generate" class="tab" aria-controls="panel-generate" aria-selected="false" tabindex="-1">Generate</button>
-          <button type="button" role="tab" id="tab-autofill" class="tab" aria-controls="panel-autofill" aria-selected="false" tabindex="-1">Fill</button>
+          <button type="button" role="tab" id="tab-provider" class="tab" aria-controls="panel-provider" aria-selected="true" title="AI provider">Provider</button>
+          <button type="button" role="tab" id="tab-find" class="tab" aria-controls="panel-find" aria-selected="false" tabindex="-1" title="Find jobs">Find</button>
+          <button type="button" role="tab" id="tab-job" class="tab" aria-controls="panel-job" aria-selected="false" tabindex="-1" title="Job on this tab">Job</button>
+          <button type="button" role="tab" id="tab-profile" class="tab" aria-controls="panel-profile" aria-selected="false" tabindex="-1" title="Your profile">Profile</button>
+          <button type="button" role="tab" id="tab-generate" class="tab" aria-controls="panel-generate" aria-selected="false" tabindex="-1" title="Generate">Generate</button>
+          <button type="button" role="tab" id="tab-autofill" class="tab" aria-controls="panel-autofill" aria-selected="false" tabindex="-1" title="Autofill this page">Fill</button>
         </div>
       </nav>
 
@@ -48,6 +49,40 @@
           <input id="customBaseInput" name="customBaseUrl" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://api.example.com/v1" />
         </label>
         <button id="testBtn" class="btn-primary" type="button">Test connection</button>
+      </section>
+
+      <section role="tabpanel" id="panel-find" class="panel" aria-labelledby="tab-find" tabindex="0" hidden>
+        <h2>Find latest jobs</h2>
+        <label for="searchKeywordsInput">Role or keywords
+          <input id="searchKeywordsInput" name="searchKeywords" autocomplete="off" spellcheck="false" placeholder="e.g. &quot;Full stack developer&quot;" />
+        </label>
+        <label for="searchLocationInput">Location (optional)
+          <input id="searchLocationInput" name="searchLocation" autocomplete="off" placeholder="e.g. Bengaluru, India — blank searches everywhere" />
+        </label>
+        <label for="searchRecencySelect">Posted within
+          <select id="searchRecencySelect" name="searchRecency">
+            <option value="any">Any time</option>
+            <option value="day">Past day</option>
+            <option value="week" selected>Past week</option>
+            <option value="month">Past month</option>
+          </select>
+        </label>
+        <fieldset class="sites">
+          <legend>Where to search</legend>
+          <div class="checks">
+            <label class="check"><input type="checkbox" id="searchSiteIndeed" name="searchSites" value="indeed" checked /> Indeed</label>
+            <label class="check"><input type="checkbox" id="searchSiteLinkedin" name="searchSites" value="linkedin" checked /> LinkedIn</label>
+            <label class="check"><input type="checkbox" id="searchSiteLever" name="searchSites" value="lever" checked /> Lever (Google)</label>
+            <label class="check"><input type="checkbox" id="searchSiteGreenhouse" name="searchSites" value="greenhouse" checked /> Greenhouse (Google)</label>
+            <label class="check"><input type="checkbox" id="searchSiteGlassdoor" name="searchSites" value="glassdoor" /> Glassdoor</label>
+            <label class="check"><input type="checkbox" id="searchSiteWellfound" name="searchSites" value="wellfound" /> Wellfound</label>
+            <label class="check"><input type="checkbox" id="searchSiteAshby" name="searchSites" value="ashby" /> Ashby (Google)</label>
+          </div>
+        </fieldset>
+        <button id="searchJobsBtn" class="btn-primary" type="button">Search jobs</button>
+        <button id="copyQueryBtn" class="btn-secondary" type="button">Copy Google query</button>
+        <p class="hint">Opens each site's own latest results in a new tab — nothing is scraped. Open a posting, then capture it in the Job tab.</p>
+        <ul id="searchResults" class="results" aria-label="Job search results"></ul>
       </section>
 
       <section role="tabpanel" id="panel-job" class="panel" aria-labelledby="tab-job" tabindex="0" hidden>

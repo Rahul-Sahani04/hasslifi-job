@@ -220,6 +220,169 @@ if (tabListEl) {
   });
 }
 
+/* Find jobs: builds ready-to-open search links (direct site searches where
+   supported, Google site: searches for ATS boards). Nothing is scraped and
+   no provider key is needed; the user reviews results on the sites and
+   captures a posting with the Job tab. */
+var SEARCH_SITES = [
+  { id: "indeed", label: "Indeed", domain: "site:indeed.com", kind: "direct", elId: "searchSiteIndeed" },
+  { id: "linkedin", label: "LinkedIn", domain: "site:linkedin.com/jobs", kind: "direct", elId: "searchSiteLinkedin" },
+  { id: "lever", label: "Lever jobs", domain: "site:jobs.lever.co", kind: "google", elId: "searchSiteLever" },
+  { id: "greenhouse", label: "Greenhouse", domain: "site:boards.greenhouse.io", kind: "google", elId: "searchSiteGreenhouse" },
+  { id: "glassdoor", label: "Glassdoor", domain: "site:glassdoor.com", kind: "direct", elId: "searchSiteGlassdoor" },
+  { id: "wellfound", label: "Wellfound", domain: "site:wellfound.com/jobs", kind: "direct", elId: "searchSiteWellfound" },
+  { id: "ashby", label: "Ashby", domain: "site:jobs.ashbyhq.com", kind: "google", elId: "searchSiteAshby" }
+];
+
+function selectedSites() {
+  return SEARCH_SITES.filter(function (s) {
+    var el = $(s.elId);
+    return el && el.checked;
+  });
+}
+
+function readSearchInput() {
+  var keywords = $("searchKeywordsInput").value.trim();
+  if (!keywords) {
+    setStatus("Type a role or keyword first, e.g. Full stack developer.", "error");
+    $("searchKeywordsInput").focus();
+    return null;
+  }
+  var sites = selectedSites();
+  if (!sites.length) {
+    setStatus("Choose at least one site to search.", "error");
+    return null;
+  }
+  return {
+    keywords: keywords,
+    location: $("searchLocationInput").value.trim(),
+    recency: $("searchRecencySelect").value,
+    sites: sites
+  };
+}
+
+function quotedKeywords(keywords) {
+  return keywords.indexOf('"') >= 0 ? keywords : '"' + keywords + '"';
+}
+
+function googleQueryFor(sites, keywords, location) {
+  var query = sites.map(function (s) { return s.domain; }).join(" OR ") + " " + quotedKeywords(keywords);
+  if (location) query += " " + location;
+  return query;
+}
+
+function googleSearchUrl(query, recency) {
+  var url = "https://www.google.com/search?q=" + encodeURIComponent(query);
+  if (recency === "day") url += "&tbs=qdr:d";
+  else if (recency === "week") url += "&tbs=qdr:w";
+  else if (recency === "month") url += "&tbs=qdr:m";
+  return url;
+}
+
+function directSearchUrl(site, keywords, location, recency) {
+  var k = encodeURIComponent(keywords);
+  var url;
+  switch (site.id) {
+    case "indeed":
+      url = "https://www.indeed.com/jobs?q=" + k;
+      if (location) url += "&l=" + encodeURIComponent(location);
+      url += "&sort=date";
+      if (recency !== "any") url += "&fromage=" + (recency === "day" ? 1 : recency === "week" ? 7 : 30);
+      return url;
+    case "linkedin":
+      url = "https://www.linkedin.com/jobs/search/?keywords=" + k;
+      if (location) url += "&location=" + encodeURIComponent(location);
+      if (recency !== "any") url += "&f_TPR=" + (recency === "day" ? "r86400" : recency === "week" ? "r604800" : "r2592000");
+      return url;
+    case "glassdoor":
+      url = "https://www.glassdoor.com/Job/jobs.htm?sc.keyword=" + k + "&sortBy=date";
+      if (recency !== "any") url += "&fromAge=" + (recency === "day" ? 1 : recency === "week" ? 7 : 30);
+      return url;
+    case "wellfound":
+      return "https://wellfound.com/jobs?search=" + k;
+    default:
+      return null;
+  }
+}
+
+function buildSearchLinks(input) {
+  var links = [];
+  if (input.sites.length > 1) {
+    links.push({
+      label: "Google — all selected sites",
+      url: googleSearchUrl(googleQueryFor(input.sites, input.keywords, input.location), input.recency)
+    });
+  }
+  input.sites.forEach(function (site) {
+    var phrase = quotedKeywords(input.keywords) + (input.location ? " " + input.location : "");
+    links.push({
+      label: site.label + (site.kind === "google" ? " (via Google)" : ""),
+      url: site.kind === "google"
+        ? googleSearchUrl(site.domain + " " + phrase, input.recency)
+        : directSearchUrl(site, input.keywords, input.location, input.recency)
+    });
+  });
+  return links;
+}
+
+function renderSearchResults() {
+  var input = readSearchInput();
+  if (!input) return;
+  var links = buildSearchLinks(input);
+  var list = $("searchResults");
+  list.innerHTML = "";
+  links.forEach(function (link) {
+    var item = document.createElement("li");
+    var anchor = document.createElement("a");
+    anchor.href = link.url;
+    anchor.target = "_blank";
+    anchor.rel = "noopener noreferrer";
+    anchor.textContent = link.label + " — " + input.keywords;
+    var hint = document.createElement("span");
+    hint.className = "visually-hidden";
+    hint.textContent = " (opens in new tab)";
+    anchor.appendChild(hint);
+    item.appendChild(anchor);
+    list.appendChild(item);
+  });
+  setStatus(links.length + (links.length === 1 ? " search" : " searches") + " ready below — open one, then capture the posting in the Job tab.", "ok");
+}
+
+$("searchJobsBtn").addEventListener("click", renderSearchResults);
+
+$("copyQueryBtn").addEventListener("click", function () {
+  var input = readSearchInput();
+  if (!input) return;
+  var query = googleQueryFor(input.sites, input.keywords, input.location);
+  navigator.clipboard.writeText(query)
+    .then(function () { setStatus("Google query copied — paste it into Google.", "ok"); })
+    .catch(function () { setStatus("Clipboard blocked — press Search jobs and copy the Google link instead.", "error"); });
+});
+
+function gatherJobSearch() {
+  return {
+    keywords: $("searchKeywordsInput").value,
+    location: $("searchLocationInput").value,
+    recency: $("searchRecencySelect").value,
+    sites: selectedSites().map(function (s) { return s.id; })
+  };
+}
+
+function saveJobSearch() {
+  if (typeof chrome !== "undefined" && chrome.storage && chrome.storage.local) {
+    saveSoon({ jobSearch: gatherJobSearch() });
+  }
+}
+
+["searchKeywordsInput", "searchLocationInput", "searchRecencySelect"].forEach(function (id) {
+  $(id).addEventListener("input", saveJobSearch);
+  $(id).addEventListener("change", saveJobSearch);
+});
+SEARCH_SITES.forEach(function (site) {
+  var el = $(site.elId);
+  if (el) el.addEventListener("change", saveJobSearch);
+});
+
 function runGeneration(kind, messages, options) {
   options = options || {};
   setBusy(true);
@@ -444,7 +607,7 @@ if (chrome.storage && chrome.storage.onChanged) {
 if (!document.querySelector('[role="tab"][aria-selected="true"]')) activateTab("tab-provider", false);
 
 if (chrome.storage && chrome.storage.local) {
-  chrome.storage.local.get(["settings", "profile", "resumeText", "capturedJob", "uiTab"], function (stored) {
+  chrome.storage.local.get(["settings", "profile", "resumeText", "capturedJob", "uiTab", "jobSearch"], function (stored) {
     stored = stored || {};
     if (stored.settings) {
       $("providerSelect").value = stored.settings.provider || "groq";
@@ -457,7 +620,7 @@ if (chrome.storage && chrome.storage.local) {
     if (savedTabEl && savedTabEl.getAttribute("role") === "tab") {
       activateTab(stored.uiTab, false);
     } else if (stored.settings && String(stored.settings.apiKey || "").trim()) {
-      activateTab("tab-job", false);
+      activateTab("tab-find", false);
     }
     if (stored.profile) {
       PROFILE_FIELDS.forEach(function (k) {
@@ -467,6 +630,20 @@ if (chrome.storage && chrome.storage.local) {
     }
     if (stored.resumeText) $("resumeArea").value = stored.resumeText;
     if (stored.capturedJob) fillJobFields(stored.capturedJob);
+    if (stored.jobSearch) {
+      var savedSearch = stored.jobSearch;
+      if (savedSearch.keywords) $("searchKeywordsInput").value = savedSearch.keywords;
+      if (savedSearch.location) $("searchLocationInput").value = savedSearch.location;
+      if (["any", "day", "week", "month"].indexOf(savedSearch.recency) >= 0) {
+        $("searchRecencySelect").value = savedSearch.recency;
+      }
+      if (Array.isArray(savedSearch.sites)) {
+        SEARCH_SITES.forEach(function (site) {
+          var el = $(site.elId);
+          if (el) el.checked = savedSearch.sites.indexOf(site.id) >= 0;
+        });
+      }
+    }
     refreshJob(true);
   });
 } else {
