@@ -2,35 +2,108 @@
 
 Unofficial, clean-room recreation of the Rezifi job-application Chrome extension
 (original unpacked source inspected at `../rezifi-source/1.2.21_0`), rebuilt to
-call **your own** Groq or NVIDIA NIM API key instead of Rezifi's backend.
+call **your own** Groq, NVIDIA NIM, or OpenAI-compatible API key instead of
+Rezifi's backend.
 
 There is no Rezifi account, sign-in, paywall, or server here. Your key, profile,
-and resume live in `chrome.storage.local` (this browser only) and are sent only
-to the provider you choose.
+resume, saved answers, tracked jobs, and generated outputs live in
+`chrome.storage.local` (this browser only) and are sent only to the provider
+you choose. Board listings are fetched directly from each company's public
+board API — only the board slug goes in the URL; keyword/location filtering
+happens locally in the panel.
 
 > Honest note on "unlimited and free": Groq and NVIDIA free tiers have rate
 > limits and quotas. This removes Rezifi's paywall, it does not make any
 > provider unlimited.
 
+## Panel tour
+
+The side panel has seven tabs, in workflow order:
+
+- **Provider** — your provider, API key, and model (each provider keeps its own).
+- **Find** — discover postings: AI role suggestions, job-site search links, and
+  live company-board listings.
+- **Job** — the posting on the current tab, captured or pasted, plus Save to Tracker.
+- **Tracker** — your saved jobs with application status, notes, match scores,
+  and the texts generated for each job.
+- **Profile** — who you are: profile fields and resume text.
+- **Generate** — match analysis, ATS keyword coverage, tailored LaTeX resume,
+  cover letter, and screening answers.
+- **Fill** — autofill the application form on the current page.
+
 ## What it does
 
-- **Job capture** — content script extracts title/company/location/description
-  (JSON-LD `JobPosting` first, then page text) from the current tab. Anything
-  Chrome blocks can be pasted into the panel manually.
-- **Richer capture** — besides title/company/location, the Job tab shows salary,
-  posted date, employment type, and remote/hybrid/on-site when the posting's
-  JSON-LD carries them (all editable).
-- **Tracker** — "Save job to Tracker" keeps postings locally with an application
-  status (saved/applied/interviewing/offer/rejected/skipped), notes, match
-  score, and every text you generate for that job (cover letter, tailored
-  `.tex`, analysis) to reload later. Jobs dedupe by URL (or title+company).
-  Export to CSV for backup. Re-saving never resets status/score/outputs.
+### Find jobs
+
+- **Suggest roles & keywords from resume** — text-only: one provider call over
+  the resume text in the Profile tab (plus profile) returns up to 5 grounded
+  job titles, 8–12 search keywords copied from the resume (no invented skills,
+  no inflated seniority), and the stated location if any. Roles and keywords
+  render as small pickable chips: clicking toggles the phrase in/out of the
+  search box, so several roles can be selected together (selecting a role also
+  fills Location if blank), and the site search links rebuild on every pick.
+  The recency filter includes **Last 3 days** (Indeed `fromage=3`,
+  LinkedIn `f_TPR=r259200`, Glassdoor `fromAge=3`, Google custom date range).
+  Suggestions are saved locally and restored on reopen. No job-description
+  capture is needed for this step.
+- **Job-site search links** — builds ready-to-open searches on Indeed,
+  LinkedIn, Glassdoor, and Wellfound (direct), plus Lever, Greenhouse, and
+  Ashby via Google `site:` queries, with keyword/location/recency applied.
+  Nothing is scraped; open a posting, then capture it in the Job tab.
+- **Live company boards** — fetches real openings from a company's public
+  Greenhouse, Lever, or Ashby board API (no scraping, no key):
+  - Enter board slugs or board URLs (e.g. `stripe, figma` or
+    `https://boards.greenhouse.io/stripe`), or pick a board type.
+    **Auto** tries Greenhouse → Lever → Ashby per slug until one returns that
+    provider's JSON shape (a recognized board with zero openings counts).
+  - The Find keyword and location fields filter results locally (deduplicated
+    by URL; title matches outweigh body matches). The recency filter does not
+    apply to board results. At most the first 100 matches are shown.
+  - Each listing shows title/company/location/work type/salary/posted date and
+    the source board, with **Load in Job tab** (fills every field, including
+    the description when the board API provides one) and **Save to Tracker**
+    (disabled as "Saved ✓" once tracked).
+  - Requests time out after 15s; boards that fail are listed by name without
+    blocking the others. Board names/type are saved locally with the rest of
+    the Find settings.
+
+### Capture and track a job
+
+- **Job capture** — the content script extracts title/company/location/
+  description (JSON-LD `JobPosting` first, then page text) from the current
+  tab. Anything Chrome blocks can be pasted into the panel manually.
+- **Richer fields** — when the posting's JSON-LD carries them, the Job tab also
+  shows salary (formatted from `baseSalary`, e.g. `USD 80,000–120,000/year`),
+  posted date, employment type, and work type (`jobLocationType`, or Remote
+  when the posting declares remote locations). All fields are editable.
+- **Tracker** — "Save job to Tracker" (Job tab) keeps the posting in the
+  Tracker tab with:
+  - an application status you change on the card
+    (saved → applied → interviewing → offer / rejected / skipped),
+  - free-text notes,
+  - the match score, once you run **Analyze match** for that job,
+  - every Analyze/Tailor/Cover-letter text you generate for it — generating
+    against the current job saves it if it isn't tracked yet and attaches the
+    output; click an output on the card to reload it into the Generate tab
+    (tailored resumes download as `.tex` as before).
+  Jobs dedupe by normalized URL, falling back to title+company. Re-saving or
+  re-generating never resets status, score, notes, or saved outputs. Deleting
+  a card (with confirmation) removes its outputs too. **Export jobs CSV**
+  downloads a backup (title/company/location/url/salary/dates/type/status/
+  score/notes/output count). Everything is local-only — CSV export is your
+  backup if browser storage is ever cleared.
+
+### Generate
+
 - **Match analysis** — score, strong matches, gaps, and ATS keywords, grounded
-  in your resume only. The numeric score is also stored on the Tracker card.
-- **ATS keyword coverage (no AI)** — a local, deterministic check in the
-  Generate tab: terms and phrases from the job description that do (or don't)
-  appear in your resume text, frequency-weighted, with a coverage %. No
-  provider call and no quota used.
+  in your resume only. The numeric score is parsed out and stored on the
+  Tracker card.
+- **ATS keyword coverage (no AI)** — a local, deterministic check: up to 30
+  terms (including multi-word phrases and one-off capitalized tools like
+  Kubernetes) ranked by frequency in the job description, reported as present
+  in or missing from your resume text, with a frequency-weighted coverage %.
+  No provider call and no quota used. "Missing" terms are worth adding only
+  where you genuinely have that experience.
 - **Tailor resume** — rewrites your resume text toward the job's keywords as
   **LaTeX code** (complete `.tex`, using the sample template skeleton in
   `docs/My-sample-latex-resume.md`: `\employer`, `\project`, `\techstack`,
@@ -43,22 +116,9 @@ to the provider you choose.
   text returns JSON (name, email, phone, links, location, etc.) and fills the
   profile fields for review. Values are copied only if stated in the resume;
   fields it doesn't state are left unchanged.
-- **Suggest roles & keywords from resume (Find tab)** — text-only: one provider
-  call over the resume text in the Profile tab (plus profile) returns up to 5
-  grounded job titles, 8–12 search keywords copied from the resume (no invented
-  skills, no inflated seniority), and the stated location if any. Roles and
-  keywords render as small pickable chips: clicking toggles the phrase in/out
-  of the search box, so several roles can be selected together (selecting a
-  role also fills Location if blank), and the site search links rebuild on
-  every pick. The recency filter includes **Last 3 days** (Indeed `fromage=3`,
-  LinkedIn `f_TPR=r259200`, Glassdoor `fromAge=3`, Google custom date range).
-  Suggestions are saved locally and restored on reopen. No job-description
-  capture is needed for this step.
-- **Live company boards (Find tab)** — fetches real listings from a company's
-  public Greenhouse/Lever/Ashby board API (no scraping, no key): enter board
-  slugs or URLs, auto-detect the board type, filter with the Find keyword/
-  location fields, then Load a listing into the Job tab or Save it straight
-  to the Tracker.
+
+### Fill the application
+
 - **Screening answers** — reads the visible form fields on the application page
   and asks your provider to answer them, saved locally keyed by field/group
   (radio and checkbox groups are asked once, with the group question and its
@@ -90,13 +150,19 @@ to the provider you choose.
 
 ## What is intentionally not replicated (v0.1.0)
 
-- Rezifi account/sign-in, entitlements/paywall, saved-jobs sync, goals, web app.
+- Rezifi account/sign-in, entitlements/paywall, goals, web app, and any
+  cross-device sync. The Tracker is local to this browser (export CSV to back
+  it up).
 - Tailored `.docx`/`.pdf` attachment — tailor output is LaTeX source (`.tex`);
   compile it yourself for a PDF and attach that file yourself.
 - `.docx`/`.pdf` resume file parsing — paste the resume text, or upload
   `.txt`/`.md`; text resumes can then use **Extract profile from resume**.
 - LinkedIn Easy Apply multi-step automation and learned-answer syncing.
 - Auto-submit of any application.
+- Autofill inside iframes or custom dropdown/shadow-DOM widgets — Fill covers
+  native inputs/selects/textareas in the top frame. Job auto-capture runs when
+  a page loads; on single-page apps, press **Capture job from this tab** after
+  navigating.
 
 These are listed as follow-ups, not silently stubbed.
 
@@ -138,8 +204,10 @@ and press **Test connection**.
 3. **Load unpacked** → select this folder (`rezifi-recreated`).
 4. Pin the icon, open a job posting, and press `Ctrl+Shift+Y` / `Command+Shift+Y`
    (or the toolbar icon) to open the side panel.
-5. In the panel: choose Groq or NVIDIA NIM, paste your API key, Test connection,
-   fill your profile + resume, capture the job, then generate/fill.
+5. In the panel: choose a provider, paste your API key, Test connection, fill
+   your profile + resume — then either capture the posting on the current tab,
+   search the Find tab, or fetch live listings from a company board. Save jobs
+   to the Tracker, generate against them, and Fill applications page by page.
 
 Because the content script matches all sites (like the original's any-site
 autofill), Chrome will warn about broad site access at install time.
@@ -153,7 +221,11 @@ python3 -m json.tool manifest.json > /dev/null
 ```
 
 Then manually in the browser: load unpacked, Test connection with a real key,
-capture a posting, tailor a resume, open any application form → **Fill
+capture a posting (check salary/type/work-type fields when the posting lists
+them), save it to the Tracker and reopen it, run **Check ATS keyword coverage**
+(no provider call), tailor a resume, and try **Fetch live listings** for a
+known board (e.g. `stripe`) with a keyword filter — Load one listing into the
+Job tab and Save another to the Tracker. Open any application form → **Fill
 application on this page** (it asks the provider about fields your profile/
 saved answers do not cover, including radio/checkbox groups), and confirm
 sensitive fields stayed empty, unpicked options show as "Not selected", and
@@ -163,10 +235,17 @@ preview/edit answers before filling.
 ## Layout
 
 - `lib/core.js` — provider presets/endpoints, prompt builders, JSON parsing,
-  sensitive-field guard, profile field matching. Shared by background, panel,
-  and content scripts; also runnable under Node for tests.
+  sensitive-field guard, profile field matching, ATS keyword coverage, Tracker
+  helpers (job upsert/outputs/score parsing, salary formatting), and live-board
+  clients' pure logic (token parsing, API URLs, Greenhouse/Lever/Ashby
+  normalization and filtering). Shared by background, panel, and content
+  scripts; also runnable under Node for tests.
 - `background.js` — service worker: opens the side panel, proxies LLM calls so
   keys/endpoints stay off web pages, stores auto-captured jobs.
-- `content.js` — job extraction, form-field listing, autofill (no clicks).
-- `sidepanel.html/.css/.js` — the panel UI and generation actions.
-- `tests/core.test.js` — unit tests for the shared logic above.
+- `content.js` — job extraction (including salary/type/work-type from JSON-LD),
+  form-field listing, autofill (no clicks).
+- `sidepanel.html/.css/.js` — the panel UI: Provider/Find/Job/Tracker/Profile/
+  Generate/Fill tabs, live-board fetching, Tracker rendering and CSV export,
+  and the generation/autofill actions.
+- `tests/core.test.js` — unit tests for the shared logic above (providers,
+  prompts, matching, keyword coverage, Tracker, live boards).
