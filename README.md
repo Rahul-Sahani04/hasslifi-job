@@ -54,6 +54,11 @@ to the provider you choose.
   LinkedIn `f_TPR=r259200`, Glassdoor `fromAge=3`, Google custom date range).
   Suggestions are saved locally and restored on reopen. No job-description
   capture is needed for this step.
+- **Live company boards (Find tab)** — fetches real listings from a company's
+  public Greenhouse/Lever/Ashby board API (no scraping, no key): enter board
+  slugs or URLs, auto-detect the board type, filter with the Find keyword/
+  location fields, then Load a listing into the Job tab or Save it straight
+  to the Tracker.
 - **Screening answers** — reads the visible form fields on the application page
   and asks your provider to answer them, saved locally keyed by field/group
   (radio and checkbox groups are asked once, with the group question and its

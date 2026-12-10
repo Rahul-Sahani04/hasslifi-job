@@ -385,7 +385,7 @@ function requireJobAndResume(needResume) {
 }
 
 function setBusy(busy) {
-  ["analyzeBtn", "tailorBtn", "coverBtn", "answersBtn", "fillBtn", "testBtn", "extractProfileBtn", "roleSearchBtn"].forEach(function (id) {
+  ["analyzeBtn", "tailorBtn", "coverBtn", "answersBtn", "fillBtn", "testBtn", "extractProfileBtn", "roleSearchBtn", "fetchBoardsBtn"].forEach(function (id) {
     $(id).disabled = busy;
   });
 }
@@ -699,12 +699,147 @@ $("copyQueryBtn").addEventListener("click", function () {
     .catch(function () { setStatus("Clipboard blocked — press Search jobs and copy the Google link instead.", "error"); });
 });
 
+// Live company boards: public Greenhouse/Lever/Ashby APIs. "Auto" tries each
+// board type per slug until one returns that provider's JSON shape.
+var currentBoardJobs = [];
+
+function boardJobIsSaved(job) {
+  var u = Core.normalizeJobUrl(job.url).toLowerCase();
+  return savedJobs.some(function (j) {
+    return u && Core.normalizeJobUrl(j.url).toLowerCase() === u;
+  });
+}
+
+function renderBoardResults() {
+  var list = $("boardResults");
+  if (!list) return;
+  list.innerHTML = "";
+  currentBoardJobs.slice(0, 100).forEach(function (job) {
+    var li = document.createElement("li");
+    var card = panelEl("div", "tracker-card");
+    if (job.url) {
+      var a = panelEl("a", "tracker-title", job.title || "(untitled)");
+      a.href = job.url;
+      a.target = "_blank";
+      a.rel = "noopener noreferrer";
+      card.appendChild(a);
+    } else {
+      card.appendChild(panelEl("p", "tracker-title", job.title || "(untitled)"));
+    }
+    var meta = [
+      job.company, job.location, job.workType, job.employmentType, job.salary,
+      job.datePosted ? "posted " + fmtDate(job.datePosted) : "",
+      "via " + job.source + (job.boardToken ? " · " + job.boardToken : "")
+    ].filter(Boolean).join(" · ");
+    card.appendChild(panelEl("p", "tracker-meta", meta));
+    var acts = panelEl("div", "actions");
+    var loadBtn = panelEl("button", "btn-secondary tracker-out", "Load in Job tab");
+    loadBtn.type = "button";
+    loadBtn.addEventListener("click", function () {
+      fillJobFields(job);
+      saveJob();
+      userActivateTab("tab-job", false);
+      setStatus("Loaded “" + (job.title || "job") + "” — review it, then Save to Tracker or generate.", "ok");
+    });
+    acts.appendChild(loadBtn);
+    var saved = boardJobIsSaved(job);
+    var saveBtn = panelEl("button", "btn-secondary tracker-out", saved ? "Saved ✓" : "Save to Tracker");
+    saveBtn.type = "button";
+    saveBtn.disabled = saved;
+    saveBtn.addEventListener("click", function () {
+      var res = Core.upsertSavedJob(savedJobs, job, Date.now());
+      savedJobs = res.jobs;
+      activeJobId = res.job.id;
+      persistSavedJobs();
+      renderTracker();
+      renderBoardResults();
+      setStatus("Saved to Tracker.", "ok");
+    });
+    acts.appendChild(saveBtn);
+    card.appendChild(acts);
+    li.appendChild(card);
+    list.appendChild(li);
+  });
+}
+
+function fetchBoardJobs(type, token) {
+  var url = Core.boardApiUrl(type, token);
+  var controller = new AbortController();
+  var timer = setTimeout(function () { controller.abort(); }, 15000);
+  return fetch(url, { signal: controller.signal })
+    .then(function (resp) {
+      clearTimeout(timer);
+      if (!resp.ok) throw new Error("HTTP " + resp.status);
+      return resp.json();
+    })
+    .catch(function (e) { clearTimeout(timer); throw e; })
+    .then(function (json) {
+      var jobs = Core.normalizeBoardJobs(type, json, token);
+      if (jobs == null) throw new Error("not a " + type + " board shape");
+      return jobs;
+    });
+}
+
+$("fetchBoardsBtn").addEventListener("click", function () {
+  var tokens = Core.parseBoardTokens($("boardTokensInput").value);
+  if (!tokens.length) {
+    setStatus("Enter at least one company board name, e.g. stripe, figma.", "error");
+    $("boardTokensInput").focus();
+    return;
+  }
+  var type = $("boardTypeSelect").value;
+  var keywords = $("searchKeywordsInput").value.trim();
+  var location = $("searchLocationInput").value.trim();
+  setBusy(true);
+  $("boardErrors").textContent = "";
+  setStatus("Fetching live listings from " + tokens.length + " board(s)…");
+  var attempts = tokens.map(function (token) {
+    var types = type === "auto" ? ["greenhouse", "lever", "ashby"] : [type];
+    var chain = Promise.reject(new Error("no board found"));
+    types.forEach(function (t) {
+      chain = chain.catch(function () { return fetchBoardJobs(t, token); });
+    });
+    return chain.then(function (jobs) {
+      return { token: token, jobs: jobs, error: null };
+    }).catch(function (e) {
+      return { token: token, jobs: [], error: e && e.message ? e.message : String(e) };
+    });
+  });
+  Promise.all(attempts).then(function (results) {
+    var all = [];
+    var failed = [];
+    results.forEach(function (r) {
+      if (r.error) failed.push(r.token + " (" + r.error + ")");
+      all = all.concat(r.jobs);
+    });
+    var filtered = Core.filterBoardJobs(all, keywords, location);
+    currentBoardJobs = filtered;
+    renderBoardResults();
+    if (failed.length) {
+      $("boardErrors").textContent = "Could not load: " + failed.join(", ") +
+        ". Check the board name/type — the slug is the part after the site's board URL (e.g. boards.greenhouse.io/<slug>).";
+    }
+    setStatus(
+      "Fetched " + all.length + " live listing(s); " + filtered.length + " match your keyword/location filters" +
+      (filtered.length > 100 ? " (showing first 100)" : "") + ".",
+      filtered.length ? "ok" : ""
+    );
+    if (!filtered.length && !failed.length) {
+      setStatus("No listings match — try fewer keywords, or a blank keyword to see everything on these boards.", "error");
+    }
+  }).catch(function (e) {
+    setStatus("Board fetch failed: " + e.message, "error");
+  }).finally(function () { setBusy(false); });
+});
+
 function gatherJobSearch() {
   return {
     keywords: $("searchKeywordsInput").value,
     location: $("searchLocationInput").value,
     recency: $("searchRecencySelect").value,
-    sites: selectedSites().map(function (s) { return s.id; })
+    sites: selectedSites().map(function (s) { return s.id; }),
+    boards: $("boardTokensInput").value,
+    boardType: $("boardTypeSelect").value
   };
 }
 
@@ -714,7 +849,7 @@ function saveJobSearch() {
   }
 }
 
-["searchKeywordsInput", "searchLocationInput", "searchRecencySelect"].forEach(function (id) {
+["searchKeywordsInput", "searchLocationInput", "searchRecencySelect", "boardTokensInput", "boardTypeSelect"].forEach(function (id) {
   $(id).addEventListener("input", saveJobSearch);
   $(id).addEventListener("change", saveJobSearch);
 });
@@ -1439,6 +1574,10 @@ if (chrome.storage && chrome.storage.local) {
           var el = $(site.elId);
           if (el) el.checked = savedSearch.sites.indexOf(site.id) >= 0;
         });
+      }
+      if (savedSearch.boards) $("boardTokensInput").value = savedSearch.boards;
+      if (["auto", "greenhouse", "lever", "ashby"].indexOf(savedSearch.boardType) >= 0) {
+        $("boardTypeSelect").value = savedSearch.boardType;
       }
     }
     if (stored.roleSearch) renderRoleSuggestions(Core.normalizeRoleSearch(stored.roleSearch));

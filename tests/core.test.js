@@ -376,4 +376,57 @@ assert.strictEqual(ap1.jobs[0].outputs[0].kind, "cover-letter");
 assert.strictEqual(Core.appendSavedOutput(ap1.jobs, "nope", { kind: "x", text: "y" }, 5000).changed, false);
 assert.strictEqual(Core.appendSavedOutput(ap1.jobs, up3.job.id, { kind: "x", text: "  " }, 5000).changed, false);
 
+// Live boards: token parsing (names, URLs), API URLs, shape detection
+assert.deepStrictEqual(Core.parseBoardTokens("stripe, Figma\nhttps://boards.greenhouse.io/notion?x=1; stripe"), ["stripe", "figma", "notion"]);
+assert.deepStrictEqual(Core.parseBoardTokens(""), []);
+assert.strictEqual(Core.boardApiUrl("lever", "Acme Inc"), "https://api.lever.co/v0/postings/acme%20inc?mode=json");
+assert.strictEqual(Core.boardApiUrl("bogus", "x"), "");
+
+// Greenhouse fixture (content HTML stripped to text)
+const gh = Core.normalizeBoardJobs("greenhouse", { jobs: [{
+  title: "Backend Engineer", absolute_url: "https://boards.greenhouse.io/acme/jobs/1",
+  location: { name: "Remote - US" }, updated_at: "2026-01-02",
+  content: "<p>Build <b>React</b> APIs &amp; services</p>"
+}] }, "acme");
+assert.strictEqual(gh.length, 1);
+assert.strictEqual(gh[0].title, "Backend Engineer");
+assert.strictEqual(gh[0].company, "acme");
+assert.strictEqual(gh[0].description, "Build React APIs & services");
+assert.strictEqual(Core.normalizeBoardJobs("greenhouse", { nope: 1 }, "acme"), null);
+assert.deepStrictEqual(Core.normalizeBoardJobs("greenhouse", { jobs: [] }, "acme"), []);
+
+// Lever fixture (categories, createdAt ms, salaryRange)
+const lv = Core.normalizeBoardJobs("lever", [{
+  text: "Frontend Developer", hostedUrl: "https://jobs.lever.co/acme/abc",
+  categories: { location: "Bengaluru, India", commitment: "Full-time" },
+  descriptionPlain: "React role", createdAt: Date.UTC(2026, 0, 3),
+  workplaceType: "remote", salaryRange: { min: 100, max: 200, currency: "USD", unit: "year" }
+}], "acme");
+assert.strictEqual(lv[0].location, "Bengaluru, India");
+assert.strictEqual(lv[0].datePosted, "2026-01-03");
+assert.strictEqual(lv[0].salary, "USD 100–200/year");
+assert.strictEqual(Core.normalizeBoardJobs("lever", { jobs: [] }, "acme"), null);
+
+// Ashby fixture (descriptionHtml, publishedAt, isRemote)
+const ab = Core.normalizeBoardJobs("ashby", { jobs: [{
+  title: "ML Engineer", jobUrl: "https://jobs.ashbyhq.com/acme/xyz",
+  locationName: "Remote", employmentType: "Full-Time",
+  descriptionHtml: "<p>ML &amp; data</p>", publishedAt: "2026-01-04", isRemote: true
+}] }, "acme");
+assert.strictEqual(ab[0].workType, "Remote");
+assert.strictEqual(ab[0].description, "ML & data");
+assert.strictEqual(Core.normalizeBoardJobs("ashby", [], "acme"), null);
+
+// Filtering: keyword score (title beats body), location tokens, URL dedupe
+const mixed = [
+  { title: "React Developer", company: "Acme", location: "Remote", description: "", url: "https://x/1" },
+  { title: "Backend Developer", company: "Acme", location: "Bengaluru, India", description: "react mentioned", url: "https://x/2" },
+  { title: "React Developer", company: "Acme", location: "Remote", description: "", url: "https://x/1#dup" },
+  { title: "Designer", company: "Acme", location: "Remote", description: "figma", url: "https://x/3" }
+];
+assert.strictEqual(Core.filterBoardJobs(mixed, "", "").length, 3);
+assert.strictEqual(Core.filterBoardJobs(mixed, "react", "").length, 2);
+assert.strictEqual(Core.filterBoardJobs(mixed, "react", "india").length, 1);
+assert.strictEqual(Core.filterBoardJobs(mixed, "react", "remote").length, 1);
+
 console.log("core.test.js: all passed");

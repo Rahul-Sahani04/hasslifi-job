@@ -94,6 +94,25 @@
         <button id="copyQueryBtn" class="btn-secondary" type="button">Copy Google query</button>
         <p class="hint">Opens each site's own latest results in a new tab — nothing is scraped. Open a posting, then capture it in the Job tab.</p>
         <ul id="searchResults" class="results" aria-label="Job search results"></ul>
+
+        <h3 class="find-suggest-heading">Company boards — live listings</h3>
+        <p class="hint">Fetches real openings from companies' public Greenhouse, Lever, or Ashby boards (their official public APIs — no scraping, no API key). Enter board names below; the Role/keywords and Location fields above filter the results. The recency filter does not apply here.</p>
+        <label for="boardTokensInput">Company boards (names or board URLs, comma-separated)
+          <textarea id="boardTokensInput" name="boardTokens" rows="3" placeholder="e.g. stripe, figma, notion&#10;or paste https://boards.greenhouse.io/stripe"></textarea>
+        </label>
+        <label for="boardTypeSelect">Board type
+          <select id="boardTypeSelect" name="boardType">
+            <option value="auto" selected>Auto — try Greenhouse, Lever, Ashby</option>
+            <option value="greenhouse">Greenhouse</option>
+            <option value="lever">Lever</option>
+            <option value="ashby">Ashby</option>
+          </select>
+        </label>
+        <div class="actions">
+          <button id="fetchBoardsBtn" class="btn-primary" type="button">Fetch live listings</button>
+        </div>
+        <p class="hint" id="boardErrors" aria-live="polite"></p>
+        <ul id="boardResults" class="results" aria-label="Live board listings"></ul>
       </section>
 
       <section role="tabpanel" id="panel-job" class="panel" aria-labelledby="tab-job" tabindex="0" hidden>

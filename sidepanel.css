@@ -462,6 +462,7 @@ label.check input {
 }
 .kw-chip.kw-present { background: var(--accent-subtle); border-color: var(--accent); color: var(--accent-text); }
 .kw-chip.kw-missing { border-style: dashed; }
+#boardResults .tracker-card { margin: 0; }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
