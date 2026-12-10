@@ -19,8 +19,13 @@ to the provider you choose.
   Chrome blocks can be pasted into the panel manually.
 - **Match analysis** — score, strong matches, gaps, and ATS keywords, grounded
   in your resume only.
-- **Tailor resume** — rewrites your resume text toward the job's keywords.
-  Prompts forbid inventing employers, dates, degrees, or metrics.
+- **Tailor resume** — rewrites your resume text toward the job's keywords as
+  **LaTeX code** (complete `.tex`, using the sample template skeleton in
+  `docs/My-sample-latex-resume.md`: `\employer`, `\project`, `\techstack`,
+  `\education` commands), downloaded via **Download .tex** — compile it
+  yourself (Overleaf/TeX Live) for a PDF. Prompts forbid inventing employers,
+  dates, degrees, or metrics, require escaping LaTeX specials, and the output
+  is fence-stripped so it downloads as clean `.tex` source.
 - **Cover letter** — generated from the same facts, max ~350 words.
 - **Extract profile from resume** — one provider call over your pasted resume
   text returns JSON (name, email, phone, links, location, etc.) and fills the
@@ -69,7 +74,8 @@ to the provider you choose.
 ## What is intentionally not replicated (v0.1.0)
 
 - Rezifi account/sign-in, entitlements/paywall, saved-jobs sync, goals, web app.
-- Tailored `.docx` attachment — output downloads as `.txt`; attach it yourself.
+- Tailored `.docx`/`.pdf` attachment — tailor output is LaTeX source (`.tex`);
+  compile it yourself for a PDF and attach that file yourself.
 - `.docx`/`.pdf` resume file parsing — paste the resume text, or upload
   `.txt`/`.md`; text resumes can then use **Extract profile from resume**.
 - LinkedIn Easy Apply multi-step automation and learned-answer syncing.
@@ -84,6 +90,14 @@ These are listed as follow-ups, not silently stubbed.
 | Groq | `https://api.groq.com/openai/v1/chat/completions` | `openai/gpt-oss-120b` |
 | NVIDIA NIM | `https://integrate.api.nvidia.com/v1/chat/completions` | `meta/llama-3.3-70b-instruct` |
 | Custom | your OpenAI-compatible `…/v1` base URL | whatever you type |
+
+Each provider keeps **its own** API key, model, and (for Custom) base URL:
+switching provider saves the outgoing provider's values under its slot and
+loads the incoming provider's saved values, so a Groq key is never used as an
+NVIDIA key or overwritten by one. Slots live in `settingsByProvider` in
+`chrome.storage.local` (this browser only); the flat `settings` object mirrors
+the active provider for the background worker, and legacy single-slot settings
+migrate into their provider's slot on first load after upgrading.
 
 Calls are made with raw `fetch` (no `groq-sdk` dependency in the extension —
 the SDK wraps this same endpoint) with `stream: true`. The background worker

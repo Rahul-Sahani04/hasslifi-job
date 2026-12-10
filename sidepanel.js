@@ -19,6 +19,14 @@ var lastUnanswered = [];
 // Latest AI role/keyword suggestions for the Find tab (persisted locally).
 var lastRoleSearch = { roles: [], keywords: [], location: "" };
 
+// Per-provider settings slots (each provider keeps its own key/model/base URL).
+var providerSlots = {
+  groq: { apiKey: "", model: "", customBaseUrl: "" },
+  nvidia: { apiKey: "", model: "", customBaseUrl: "" },
+  custom: { apiKey: "", model: "", customBaseUrl: "" }
+};
+var activeProvider = "groq";
+
 function setStatus(text, cls) {
   var el = $("statusMsg");
   el.textContent = text || "";
@@ -32,6 +40,21 @@ function gatherSettings() {
     model: $("modelInput").value,
     customBaseUrl: $("customBaseInput").value
   };
+}
+
+function slotFromInputs() {
+  return {
+    apiKey: $("apiKeyInput").value,
+    model: $("modelInput").value,
+    customBaseUrl: $("customBaseInput").value
+  };
+}
+
+function applySlotToInputs(slot) {
+  slot = slot || {};
+  $("apiKeyInput").value = slot.apiKey || "";
+  $("modelInput").value = slot.model || "";
+  $("customBaseInput").value = slot.customBaseUrl || "";
 }
 
 function gatherProfile() {
@@ -63,7 +86,15 @@ function saveSoon(patch) {
   });
 }
 
-function saveSettings() { saveSoon({ settings: gatherSettings() }); }
+// Persist the active provider's slot, plus the flat "settings" snapshot of
+// the active provider that the background worker reads for chat calls.
+function saveSettings() {
+  providerSlots[activeProvider] = slotFromInputs();
+  saveSoon({
+    settingsByProvider: providerSlots,
+    settings: Core.settingsForProvider(providerSlots, activeProvider)
+  });
+}
 function saveProfile() { saveSoon({ profile: gatherProfile() }); }
 function saveResume() { saveSoon({ resumeText: $("resumeArea").value }); }
 function saveJob() { saveSoon({ capturedJob: gatherJob() }); }
@@ -511,6 +542,11 @@ SEARCH_SITES.forEach(function (site) {
   if (el) el.addEventListener("change", saveJobSearch);
 });
 
+function updateDownloadButton() {
+  var btn = $("downloadBtn");
+  if (btn) btn.textContent = lastAction === "tailored-resume" ? "Download .tex" : "Download .txt";
+}
+
 function runGeneration(kind, messages, options) {
   options = options || {};
   setBusy(true);
@@ -526,9 +562,16 @@ function runGeneration(kind, messages, options) {
   });
   return llm(messages, streamOptions)
     .then(function (text) {
+      if (kind === "tailored-resume") text = Core.stripCodeFence(text);
       $("outputArea").value = text;
       lastAction = kind;
-      setStatus("Done. Read and edit the output before using it.", "ok");
+      updateDownloadButton();
+      setStatus(
+        kind === "tailored-resume"
+          ? "Done. LaTeX generated — Download .tex gets the source; compile it (Overleaf/TeX Live, pdflatex/xelatex) for a PDF. Edit/check facts first."
+          : "Done. Read and edit the output before using it.",
+        "ok"
+      );
       return text;
     })
     .catch(function (err) {
@@ -959,6 +1002,7 @@ $("answersBtn").addEventListener("click", function () {
           return "Q: " + q + "\nA: " + (map[u.id] || "(no answer generated)");
         }).join("\n\n");
         lastAction = "screening-answers";
+        updateDownloadButton();
         setStatus("Saved " + Object.keys(map).length + " answer(s) locally. Press Fill application to use them.", "ok");
       });
     })
@@ -1045,10 +1089,12 @@ $("copyBtn").addEventListener("click", function () {
 $("downloadBtn").addEventListener("click", function () {
   var text = $("outputArea").value;
   if (!text.trim()) { setStatus("Nothing to download yet — generate something first.", "error"); return; }
-  var blob = new Blob([text], { type: "text/plain;charset=utf-8" });
+  var isTex = lastAction === "tailored-resume";
+  if (isTex) text = Core.stripCodeFence(text);
+  var blob = new Blob([text], { type: (isTex ? "text/x-tex" : "text/plain") + ";charset=utf-8" });
   var a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
-  a.download = lastAction + ".txt";
+  a.download = lastAction + (isTex ? ".tex" : ".txt");
   a.click();
   setTimeout(function () { URL.revokeObjectURL(a.href); }, 2000);
 });
@@ -1088,6 +1134,7 @@ $("extractProfileBtn").addEventListener("click", function () {
       saveProfile();
       $("outputArea").value = JSON.stringify(extracted, null, 2);
       lastAction = "extracted-profile";
+      updateDownloadButton();
       if (filled.length) {
         setStatus("Filled " + filled.length + " profile field(s) from your resume: " + filled.join(", ") + ". Review them above — fields not stated in the resume were left unchanged.", "ok");
       } else {
@@ -1098,9 +1145,20 @@ $("extractProfileBtn").addEventListener("click", function () {
     .finally(function () { setBusy(false); });
 });
 
-["providerSelect", "apiKeyInput", "modelInput", "customBaseInput"].forEach(function (id) {
+["apiKeyInput", "modelInput", "customBaseInput"].forEach(function (id) {
   $(id).addEventListener("input", function () { renderProviderOptions(); saveSettings(); });
   $(id).addEventListener("change", function () { renderProviderOptions(); saveSettings(); });
+});
+// Switching provider: save the outgoing provider's inputs under its own slot
+// first, then load the incoming provider's saved key/model/base URL.
+$("providerSelect").addEventListener("change", function () {
+  var next = this.value;
+  if (next === activeProvider) { renderProviderOptions(); return; }
+  providerSlots[activeProvider] = slotFromInputs();
+  activeProvider = next;
+  applySlotToInputs(providerSlots[next]);
+  saveSettings();
+  renderProviderOptions();
 });
 PROFILE_FIELDS.forEach(function (k) {
   var el = $("p_" + k);
@@ -1125,19 +1183,21 @@ if (chrome.storage && chrome.storage.onChanged) {
 if (!document.querySelector('[role="tab"][aria-selected="true"]')) activateTab("tab-provider", false);
 
 if (chrome.storage && chrome.storage.local) {
-  chrome.storage.local.get(["settings", "profile", "resumeText", "capturedJob", "uiTab", "jobSearch", "roleSearch"], function (stored) {
+  chrome.storage.local.get(["settings", "settingsByProvider", "profile", "resumeText", "capturedJob", "uiTab", "jobSearch", "roleSearch"], function (stored) {
     stored = stored || {};
-    if (stored.settings) {
-      $("providerSelect").value = stored.settings.provider || "groq";
-      $("apiKeyInput").value = stored.settings.apiKey || "";
-      $("modelInput").value = stored.settings.model || "";
-      $("customBaseInput").value = stored.settings.customBaseUrl || "";
-    }
+    // Per-provider slots; the legacy flat settings seed their provider's slot
+    // on first load after upgrading (see Core.normalizeSettingsByProvider).
+    providerSlots = Core.normalizeSettingsByProvider(stored.settingsByProvider, stored.settings || {});
+    activeProvider = stored.settings && Core.PROVIDERS[stored.settings.provider]
+      ? stored.settings.provider
+      : "groq";
+    $("providerSelect").value = activeProvider;
+    applySlotToInputs(providerSlots[activeProvider]);
     renderProviderOptions();
     var savedTabEl = stored.uiTab ? document.getElementById(stored.uiTab) : null;
     if (savedTabEl && savedTabEl.getAttribute("role") === "tab") {
       activateTab(stored.uiTab, false);
-    } else if (stored.settings && String(stored.settings.apiKey || "").trim()) {
+    } else if (String($("apiKeyInput").value || "").trim()) {
       activateTab("tab-find", false);
     }
     if (stored.profile) {

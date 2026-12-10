@@ -230,6 +230,74 @@ assert.strictEqual(capped.keywords.length, 15);
 assert.deepStrictEqual(Core.normalizeRoleSearch(null), { roles: [], keywords: [], location: "" });
 assert.deepStrictEqual(Core.normalizeRoleSearch("nope"), { roles: [], keywords: [], location: "" });
 
+// Per-provider settings: each provider keeps its own key/model/base URL, and
+// the legacy flat settings migrate into their provider's slot only.
+assert.deepStrictEqual(
+  Core.normalizeSettingsByProvider(null, { provider: "groq", apiKey: "g-key", model: "g-model", customBaseUrl: "" }),
+  {
+    groq: { apiKey: "g-key", model: "g-model", customBaseUrl: "" },
+    nvidia: { apiKey: "", model: "", customBaseUrl: "" },
+    custom: { apiKey: "", model: "", customBaseUrl: "" }
+  }
+);
+const slots = Core.normalizeSettingsByProvider(
+  {
+    groq: { apiKey: "g-key", model: "g-model" },
+    nvidia: { apiKey: "n-key", model: "n-model" },
+    custom: { apiKey: "c-key", model: "c-model", customBaseUrl: "https://x.example/v1" }
+  },
+  { provider: "nvidia", apiKey: "stale-flat-key", model: "stale", customBaseUrl: "" }
+);
+assert.strictEqual(slots.nvidia.apiKey, "n-key", "stored slot wins over stale flat settings");
+assert.deepStrictEqual(
+  Core.settingsForProvider(slots, "nvidia"),
+  { provider: "nvidia", apiKey: "n-key", model: "n-model", customBaseUrl: "" }
+);
+assert.deepStrictEqual(
+  Core.settingsForProvider(slots, "custom"),
+  { provider: "custom", apiKey: "c-key", model: "c-model", customBaseUrl: "https://x.example/v1" }
+);
+assert.deepStrictEqual(
+  Core.settingsForProvider(slots, "bogus"),
+  { provider: "groq", apiKey: "g-key", model: "g-model", customBaseUrl: "" }
+);
+assert.deepStrictEqual(
+  Core.normalizeSettingsByProvider(undefined, undefined),
+  {
+    groq: { apiKey: "", model: "", customBaseUrl: "" },
+    nvidia: { apiKey: "", model: "", customBaseUrl: "" },
+    custom: { apiKey: "", model: "", customBaseUrl: "" }
+  }
+);
+
+// Tailor output is LaTeX (not markdown/plain text): prompt embeds the sample
+// template skeleton, demands only compilable LaTeX, and keeps the no-invention rule.
+const tailorMsgs2 = Core.tailorMessages({
+  profile: { fullName: "Ada Lovelace" },
+  resumeText: "Built things with Zendesk.",
+  job: { title: "Engineer", company: "Acme", description: "Job text" }
+});
+assert.match(tailorMsgs2[0].content, /Never invent/);
+assert.match(tailorMsgs2[0].content, /Escape LaTeX special characters/);
+assert.match(tailorMsgs2[1].content, /Return ONLY LaTeX code/);
+assert.match(tailorMsgs2[1].content, /\\documentclass\[a4paper,10pt\]\{article\}/);
+assert.match(tailorMsgs2[1].content, /\\newcommand\{\\employer\}/);
+assert.match(tailorMsgs2[1].content, /\\employer\{Company\}\{Title\}\{Start\}\{End\}/);
+assert.doesNotMatch(tailorMsgs2[1].content, /plain-text layout/);
+assert.match(Core.LATEX_RESUME_TEMPLATE, /\\begin\{document\}/);
+assert.match(Core.LATEX_RESUME_TEMPLATE, /\\end\{document\}/);
+
+// stripCodeFence: clean .tex from fenced or prose-prefixed model output.
+assert.strictEqual(
+  Core.stripCodeFence("```latex\n\\documentclass{article}\n\\begin{document}x\\end{document}\n```"),
+  "\\documentclass{article}\n\\begin{document}x\\end{document}"
+);
+assert.strictEqual(
+  Core.stripCodeFence("Here is your resume:\n\\documentclass{article}\n\\end{document}"),
+  "\\documentclass{article}\n\\end{document}"
+);
+assert.strictEqual(Core.stripCodeFence("  plain text  "), "plain text");
+
 // Resume -> profile extraction: prompt forbids invented/inferred values.
 const extractMsgs = Core.profileExtractMessages("Ada Lovelace\nada@example.com\n5 years experience");
 assert.match(extractMsgs[0].content, /never invent or infer/);
