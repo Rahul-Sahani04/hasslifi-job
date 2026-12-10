@@ -170,6 +170,56 @@ function setBusy(busy) {
   });
 }
 
+/* Tabs: one panel in view at a time. Hidden panels keep their values and
+   listeners; only display toggles. Arrow/Home/End move between tabs
+   (automatic activation, roving tabindex) per the ARIA tabs pattern. */
+function collectTabs() {
+  return Array.prototype.slice.call(document.querySelectorAll('[role="tab"]'));
+}
+
+function activateTab(tabId, focusTab) {
+  var target = null;
+  collectTabs().forEach(function (tab) {
+    var active = tab.id === tabId;
+    tab.setAttribute("aria-selected", active ? "true" : "false");
+    tab.tabIndex = active ? 0 : -1;
+    var panel = document.getElementById(tab.getAttribute("aria-controls"));
+    if (panel) panel.hidden = !active;
+    if (active) target = tab;
+  });
+  if (target && focusTab) target.focus();
+  return target;
+}
+
+function saveTab(tabId) {
+  if (typeof chrome !== "undefined" && chrome.storage && chrome.storage.local) {
+    saveSoon({ uiTab: tabId });
+  }
+}
+
+function userActivateTab(tabId, focusTab) {
+  if (activateTab(tabId, focusTab)) saveTab(tabId);
+}
+
+collectTabs().forEach(function (tab) {
+  tab.addEventListener("click", function () { userActivateTab(tab.id, false); });
+});
+
+var tabListEl = document.getElementById("panelTabs");
+if (tabListEl) {
+  tabListEl.addEventListener("keydown", function (event) {
+    var tabs = collectTabs();
+    var current = tabs.indexOf(event.target);
+    if (current < 0) return;
+    var next = null;
+    if (event.key === "ArrowRight") next = tabs[(current + 1) % tabs.length];
+    else if (event.key === "ArrowLeft") next = tabs[(current - 1 + tabs.length) % tabs.length];
+    else if (event.key === "Home") next = tabs[0];
+    else if (event.key === "End") next = tabs[tabs.length - 1];
+    if (next) { event.preventDefault(); userActivateTab(next.id, true); }
+  });
+}
+
 function runGeneration(kind, messages, options) {
   options = options || {};
   setBusy(true);
@@ -391,8 +441,10 @@ if (chrome.storage && chrome.storage.onChanged) {
   });
 }
 
+if (!document.querySelector('[role="tab"][aria-selected="true"]')) activateTab("tab-provider", false);
+
 if (chrome.storage && chrome.storage.local) {
-  chrome.storage.local.get(["settings", "profile", "resumeText", "capturedJob"], function (stored) {
+  chrome.storage.local.get(["settings", "profile", "resumeText", "capturedJob", "uiTab"], function (stored) {
     stored = stored || {};
     if (stored.settings) {
       $("providerSelect").value = stored.settings.provider || "groq";
@@ -401,6 +453,12 @@ if (chrome.storage && chrome.storage.local) {
       $("customBaseInput").value = stored.settings.customBaseUrl || "";
     }
     renderProviderOptions();
+    var savedTabEl = stored.uiTab ? document.getElementById(stored.uiTab) : null;
+    if (savedTabEl && savedTabEl.getAttribute("role") === "tab") {
+      activateTab(stored.uiTab, false);
+    } else if (stored.settings && String(stored.settings.apiKey || "").trim()) {
+      activateTab("tab-job", false);
+    }
     if (stored.profile) {
       PROFILE_FIELDS.forEach(function (k) {
         var el = $("p_" + k);

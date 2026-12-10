@@ -100,13 +100,54 @@ header p, .hint {
   text-wrap: pretty;
 }
 
-/* Sections are ruled bands in workflow order, not identical cards. */
-section {
-  border-top: 1px solid var(--line);
-  padding: 18px 0 6px;
-  margin-top: 18px;
-  scroll-margin-top: 12px;
+/* Sticky segmented tab bar: one panel in view at a time, tabs always reachable. */
+.tabs {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  background: var(--paper);
+  padding: 10px 0;
+  margin-top: 14px;
 }
+.tabs [role="tablist"] {
+  display: flex;
+  gap: 4px;
+  background: var(--surface-subtle);
+  border-radius: 10px;
+  padding: 4px;
+}
+.tab {
+  flex: 1 1 0;
+  min-height: 40px;
+  min-width: 0;
+  margin: 0;
+  padding: 8px 4px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ink-muted);
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: background-color 140ms ease-out, color 140ms ease-out, border-color 140ms ease-out;
+}
+.tab:hover { color: var(--ink); }
+.tab:active { transform: none; }
+.tab[aria-selected="true"] {
+  background: var(--surface);
+  border-color: var(--line);
+  color: var(--ink);
+  box-shadow: 0 1px 2px rgb(16 24 40 / 0.1);
+}
+/* Panels replace the ruled sections: only the active one is in view. */
+.panel {
+  padding: 14px 0 6px;
+  scroll-margin-top: 76px;
+}
+/* Keep tabbed-to controls clear of the sticky tab bar. */
+input, select, textarea, button { scroll-margin-top: 76px; }
 h2 {
   display: flex;
   align-items: baseline;
@@ -117,12 +158,6 @@ h2 {
   color: var(--ink);
   margin: 0 0 12px;
   text-wrap: balance;
-}
-h2 .step {
-  color: var(--accent-text);
-  font-size: 12px;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
 }
 
 label {
@@ -259,7 +294,7 @@ button:disabled { opacity: 0.55; cursor: progress; transform: none; }
 }
 #statusMsg.error:not(:empty) { border-left: 3px solid var(--danger); }
 #statusMsg.ok:not(:empty) { border-left: 3px solid var(--success); }
-#statusMsg { margin: 16px 0 2px; }
+#statusMsg { margin: 12px 0 0; }
 #fillSummary { margin-top: 10px; }
 
 @media (prefers-reduced-motion: reduce) {

@@ -16,94 +16,104 @@
     </header>
 
     <main id="main" tabindex="-1">
-    <section aria-labelledby="providerHeading">
-      <h2 id="providerHeading"><span class="step" aria-hidden="true">1</span> AI provider</h2>
-      <label for="providerSelect">Provider
-        <select id="providerSelect" name="provider">
-          <option value="groq">Groq</option>
-          <option value="nvidia">NVIDIA NIM</option>
-          <option value="custom">Custom (OpenAI-compatible)</option>
-        </select>
-      </label>
-      <label for="apiKeyInput">API key
-        <input id="apiKeyInput" name="apiKey" type="password" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="Paste your own key — stored only in this browser" />
-      </label>
-      <label for="modelInput">Model
-        <input id="modelInput" name="model" list="modelList" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="provider default if blank" />
-        <datalist id="modelList"></datalist>
-      </label>
-      <label id="customBaseRow" for="customBaseInput" hidden>Base URL
-        <input id="customBaseInput" name="customBaseUrl" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://api.example.com/v1" />
-      </label>
-      <button id="testBtn" class="btn-primary" type="button">Test connection</button>
-    </section>
+      <nav class="tabs" aria-label="Panel sections">
+        <div role="tablist" id="panelTabs" aria-label="Rezifi panel sections">
+          <button type="button" role="tab" id="tab-provider" class="tab" aria-controls="panel-provider" aria-selected="true">Provider</button>
+          <button type="button" role="tab" id="tab-job" class="tab" aria-controls="panel-job" aria-selected="false" tabindex="-1">Job</button>
+          <button type="button" role="tab" id="tab-profile" class="tab" aria-controls="panel-profile" aria-selected="false" tabindex="-1">Profile</button>
+          <button type="button" role="tab" id="tab-generate" class="tab" aria-controls="panel-generate" aria-selected="false" tabindex="-1">Generate</button>
+          <button type="button" role="tab" id="tab-autofill" class="tab" aria-controls="panel-autofill" aria-selected="false" tabindex="-1">Fill</button>
+        </div>
+      </nav>
 
-    <section aria-labelledby="jobHeading">
-      <h2 id="jobHeading"><span class="step" aria-hidden="true">2</span> Job on this tab</h2>
-      <button id="refreshJobBtn" class="btn-primary" type="button">Capture job from this tab</button>
-      <label for="jobTitleInput">Title <input id="jobTitleInput" name="jobTitle" autocomplete="off" /></label>
-      <label for="jobCompanyInput">Company <input id="jobCompanyInput" name="jobCompany" autocomplete="off" /></label>
-      <label for="jobLocationInput">Location <input id="jobLocationInput" name="jobLocation" autocomplete="off" /></label>
-      <label for="jobUrlInput">URL <input id="jobUrlInput" name="jobUrl" inputmode="url" spellcheck="false" autocomplete="off" /></label>
-      <label for="jobDescArea">Description (auto-captured, or paste it here)
-        <textarea id="jobDescArea" name="jobDescription" rows="9" placeholder="Open a job posting, then press Capture. If Chrome blocks reading the page, paste the posting text here."></textarea>
-      </label>
-    </section>
+      <p id="statusMsg" class="msg" role="status" aria-live="polite"></p>
 
-    <section aria-labelledby="profileHeading">
-      <h2 id="profileHeading"><span class="step" aria-hidden="true">3</span> Your profile</h2>
-      <div class="grid">
-        <label for="p_fullName">Full name <input id="p_fullName" name="fullName" autocomplete="name" /></label>
-        <label for="p_email">Email <input id="p_email" name="email" type="email" autocomplete="email" spellcheck="false" /></label>
-        <label for="p_phone">Phone <input id="p_phone" name="phone" inputmode="tel" autocomplete="tel" /></label>
-        <label for="p_location">Location (city, country) <input id="p_location" name="location" autocomplete="address-level2" /></label>
-        <label for="p_country">Country <input id="p_country" name="country" autocomplete="country-name" /></label>
-        <label for="p_currentCompany">Current company <input id="p_currentCompany" name="currentCompany" autocomplete="organization" /></label>
-        <label for="p_linkedin">LinkedIn URL <input id="p_linkedin" name="linkedin" type="url" inputmode="url" spellcheck="false" /></label>
-        <label for="p_github">GitHub URL <input id="p_github" name="github" type="url" inputmode="url" spellcheck="false" /></label>
-        <label for="p_portfolio">Portfolio URL <input id="p_portfolio" name="portfolio" type="url" inputmode="url" spellcheck="false" /></label>
-        <label for="p_yearsExperience">Years of experience <input id="p_yearsExperience" name="yearsExperience" inputmode="numeric" autocomplete="off" /></label>
-        <label for="p_expectedSalary">Expected salary <input id="p_expectedSalary" name="expectedSalary" autocomplete="off" /></label>
-        <label for="p_noticePeriod">Notice period / start <input id="p_noticePeriod" name="noticePeriod" autocomplete="off" /></label>
-        <label for="p_workAuthorization">Work authorization <input id="p_workAuthorization" name="workAuthorization" autocomplete="off" placeholder="e.g. Authorized to work in IN, no sponsorship" /></label>
-        <label for="p_sponsorship">Needs visa sponsorship? <input id="p_sponsorship" name="sponsorship" autocomplete="off" placeholder="e.g. No" /></label>
-      </div>
-      <label for="resumeArea">Resume text
-        <textarea id="resumeArea" name="resumeText" rows="10" placeholder="Paste your resume here, or upload a .txt / .md file below."></textarea>
-      </label>
-      <label class="file" for="resumeFile">Upload .txt / .md resume
-        <input id="resumeFile" name="resumeFile" type="file" accept=".txt,.md,text/plain" />
-      </label>
-      <button id="extractProfileBtn" class="btn-secondary" type="button">Extract profile from resume</button>
-      <p class="hint">Asks your provider to pull name, contact links, location, and similar fields out of the resume text above and fill the profile fields. Review everything after — fields not stated in your resume are left unchanged.</p>
-    </section>
+      <section role="tabpanel" id="panel-provider" class="panel" aria-labelledby="tab-provider" tabindex="0">
+        <h2>AI provider</h2>
+        <label for="providerSelect">Provider
+          <select id="providerSelect" name="provider">
+            <option value="groq">Groq</option>
+            <option value="nvidia">NVIDIA NIM</option>
+            <option value="custom">Custom (OpenAI-compatible)</option>
+          </select>
+        </label>
+        <label for="apiKeyInput">API key
+          <input id="apiKeyInput" name="apiKey" type="password" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="Paste your own key — stored only in this browser" />
+        </label>
+        <label for="modelInput">Model
+          <input id="modelInput" name="model" list="modelList" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="provider default if blank" />
+          <datalist id="modelList"></datalist>
+        </label>
+        <label id="customBaseRow" for="customBaseInput" hidden>Base URL
+          <input id="customBaseInput" name="customBaseUrl" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://api.example.com/v1" />
+        </label>
+        <button id="testBtn" class="btn-primary" type="button">Test connection</button>
+      </section>
 
-    <section aria-labelledby="generateHeading">
-      <h2 id="generateHeading"><span class="step" aria-hidden="true">4</span> Generate</h2>
-      <div class="actions">
-        <button id="analyzeBtn" class="btn-secondary" type="button">Analyze match</button>
-        <button id="tailorBtn" class="btn-secondary" type="button">Tailor resume</button>
-        <button id="coverBtn" class="btn-secondary" type="button">Cover letter</button>
-        <button id="answersBtn" class="btn-secondary" type="button">Answer on-page questions</button>
-      </div>
-      <p class="hint">Answers are generated from the visible form fields on the current tab, saved locally, and reused by Fill.</p>
-      <label for="outputArea">Output
-        <textarea id="outputArea" class="output" name="output" rows="12" placeholder="Generated text appears here. Edit it before copying or downloading."></textarea>
-      </label>
-      <div class="actions">
-        <button id="copyBtn" class="btn-secondary" type="button">Copy output</button>
-        <button id="downloadBtn" class="btn-secondary" type="button">Download .txt</button>
-      </div>
-    </section>
+      <section role="tabpanel" id="panel-job" class="panel" aria-labelledby="tab-job" tabindex="0" hidden>
+        <h2>Job on this tab</h2>
+        <button id="refreshJobBtn" class="btn-primary" type="button">Capture job from this tab</button>
+        <label for="jobTitleInput">Title <input id="jobTitleInput" name="jobTitle" autocomplete="off" /></label>
+        <label for="jobCompanyInput">Company <input id="jobCompanyInput" name="jobCompany" autocomplete="off" /></label>
+        <label for="jobLocationInput">Location <input id="jobLocationInput" name="jobLocation" autocomplete="off" /></label>
+        <label for="jobUrlInput">URL <input id="jobUrlInput" name="jobUrl" inputmode="url" spellcheck="false" autocomplete="off" /></label>
+        <label for="jobDescArea">Description (auto-captured, or paste it here)
+          <textarea id="jobDescArea" name="jobDescription" rows="9" placeholder="Open a job posting, then press Capture. If Chrome blocks reading the page, paste the posting text here."></textarea>
+        </label>
+      </section>
 
-    <section aria-labelledby="autofillHeading">
-      <h2 id="autofillHeading"><span class="step" aria-hidden="true">5</span> Autofill this page</h2>
-      <p class="hint callout">Fills matching fields from your profile and saved answers. Never fills passwords, PAN/Aadhaar/SSN, bank/card, captcha, or file uploads, and never presses Next/Submit/Apply — review each page yourself, then press Fill again on the next page.</p>
-      <button id="fillBtn" class="btn-primary" type="button">Fill application on this page</button>
-      <div id="fillSummary" class="msg" aria-live="polite"></div>
-    </section>
+      <section role="tabpanel" id="panel-profile" class="panel" aria-labelledby="tab-profile" tabindex="0" hidden>
+        <h2>Your profile</h2>
+        <div class="grid">
+          <label for="p_fullName">Full name <input id="p_fullName" name="fullName" autocomplete="name" /></label>
+          <label for="p_email">Email <input id="p_email" name="email" type="email" autocomplete="email" spellcheck="false" /></label>
+          <label for="p_phone">Phone <input id="p_phone" name="phone" inputmode="tel" autocomplete="tel" /></label>
+          <label for="p_location">Location (city, country) <input id="p_location" name="location" autocomplete="address-level2" /></label>
+          <label for="p_country">Country <input id="p_country" name="country" autocomplete="country-name" /></label>
+          <label for="p_currentCompany">Current company <input id="p_currentCompany" name="currentCompany" autocomplete="organization" /></label>
+          <label for="p_linkedin">LinkedIn URL <input id="p_linkedin" name="linkedin" type="url" inputmode="url" spellcheck="false" /></label>
+          <label for="p_github">GitHub URL <input id="p_github" name="github" type="url" inputmode="url" spellcheck="false" /></label>
+          <label for="p_portfolio">Portfolio URL <input id="p_portfolio" name="portfolio" type="url" inputmode="url" spellcheck="false" /></label>
+          <label for="p_yearsExperience">Years of experience <input id="p_yearsExperience" name="yearsExperience" inputmode="numeric" autocomplete="off" /></label>
+          <label for="p_expectedSalary">Expected salary <input id="p_expectedSalary" name="expectedSalary" autocomplete="off" /></label>
+          <label for="p_noticePeriod">Notice period / start <input id="p_noticePeriod" name="noticePeriod" autocomplete="off" /></label>
+          <label for="p_workAuthorization">Work authorization <input id="p_workAuthorization" name="workAuthorization" autocomplete="off" placeholder="e.g. Authorized to work in IN, no sponsorship" /></label>
+          <label for="p_sponsorship">Needs visa sponsorship? <input id="p_sponsorship" name="sponsorship" autocomplete="off" placeholder="e.g. No" /></label>
+        </div>
+        <label for="resumeArea">Resume text
+          <textarea id="resumeArea" name="resumeText" rows="10" placeholder="Paste your resume here, or upload a .txt / .md file below."></textarea>
+        </label>
+        <label class="file" for="resumeFile">Upload .txt / .md resume
+          <input id="resumeFile" name="resumeFile" type="file" accept=".txt,.md,text/plain" />
+        </label>
+        <button id="extractProfileBtn" class="btn-secondary" type="button">Extract profile from resume</button>
+        <p class="hint">Asks your provider to pull name, contact links, location, and similar fields out of the resume text above and fill the profile fields. Review everything after — fields not stated in your resume are left unchanged.</p>
+      </section>
 
-    <p id="statusMsg" class="msg" role="status" aria-live="polite"></p>
+      <section role="tabpanel" id="panel-generate" class="panel" aria-labelledby="tab-generate" tabindex="0" hidden>
+        <h2>Generate</h2>
+        <div class="actions">
+          <button id="analyzeBtn" class="btn-secondary" type="button">Analyze match</button>
+          <button id="tailorBtn" class="btn-secondary" type="button">Tailor resume</button>
+          <button id="coverBtn" class="btn-secondary" type="button">Cover letter</button>
+          <button id="answersBtn" class="btn-secondary" type="button">Answer on-page questions</button>
+        </div>
+        <p class="hint">Answers are generated from the visible form fields on the current tab, saved locally, and reused by Fill.</p>
+        <label for="outputArea">Output
+          <textarea id="outputArea" class="output" name="output" rows="12" placeholder="Generated text appears here. Edit it before copying or downloading."></textarea>
+        </label>
+        <div class="actions">
+          <button id="copyBtn" class="btn-secondary" type="button">Copy output</button>
+          <button id="downloadBtn" class="btn-secondary" type="button">Download .txt</button>
+        </div>
+      </section>
+
+      <section role="tabpanel" id="panel-autofill" class="panel" aria-labelledby="tab-autofill" tabindex="0" hidden>
+        <h2>Autofill this page</h2>
+        <p class="hint callout">Fills matching fields from your profile and saved answers. Never fills passwords, PAN/Aadhaar/SSN, bank/card, captcha, or file uploads, and never presses Next/Submit/Apply — review each page yourself, then press Fill again on the next page.</p>
+        <button id="fillBtn" class="btn-primary" type="button">Fill application on this page</button>
+        <div id="fillSummary" class="msg" aria-live="polite"></div>
+      </section>
     </main>
 
     <script src="lib/core.js"></script>
