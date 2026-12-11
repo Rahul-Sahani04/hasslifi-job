@@ -1,9 +1,9 @@
 {
   "manifest_version": 3,
-  "name": "Rezifi Rebuilt (BYOK)",
-  "short_name": "Rezifi Rebuilt",
+  "name": "Hasslifi Job (BYOK)",
+  "short_name": "Hasslifi Job",
   "version": "0.1.0",
-  "description": "Unofficial clean-room recreation of the Rezifi job-application helper using your own Groq / NVIDIA NIM API key. No Rezifi account, backend, or paywall.",
+  "description": "Job applications without the hassle — find jobs, tailor resumes, track applications, and autofill forms with your own API key.",
   "minimum_chrome_version": "120",
   "icons": {
     "16": "icons/icon16.png",
@@ -11,7 +11,7 @@
     "128": "icons/icon128.png"
   },
   "action": {
-    "default_title": "Open Rezifi Rebuilt",
+    "default_title": "Open Hasslifi Job",
     "default_icon": {
       "16": "icons/icon16.png",
       "48": "icons/icon48.png",
@@ -26,7 +26,7 @@
   },
   "commands": {
     "_execute_action": {
-      "description": "Open the Rezifi Rebuilt panel",
+      "description": "Open the Hasslifi Job panel",
       "suggested_key": {
         "default": "Ctrl+Shift+Y",
         "mac": "Command+Shift+Y"

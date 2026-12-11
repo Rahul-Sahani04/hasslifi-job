@@ -1,11 +1,12 @@
-# Rezifi Rebuilt (BYOK)
+# Hasslifi Job (BYOK)
 
-Unofficial, clean-room recreation of the Rezifi job-application Chrome extension,
-rebuilt to call **your own** Groq, NVIDIA NIM, or OpenAI-compatible API key
-instead of Rezifi's backend. Not affiliated with or endorsed by Rezifi; the
-name is used only to describe the tool this recreates.
+Job applications without the hassle. Hasslifi Job is a bring-your-own-key
+(BYOK) Chrome extension for finding jobs, tailoring resumes, tracking
+applications, and autofilling forms, using **your own** Groq, NVIDIA NIM, or
+OpenAI-compatible API key. It began as an independent recreation of the Rezifi
+job-application extension; it is not affiliated with or endorsed by Rezifi.
 
-There is no Rezifi account, sign-in, paywall, or server here. Your key, profile,
+There is no Hasslifi account, sign-in, paywall, or server here. Your key, profile,
 resume, saved answers, tracked jobs, and generated outputs live in
 `chrome.storage.local` (this browser only) and are sent only to the provider
 you choose. Board listings are fetched directly from each company's public
@@ -13,7 +14,7 @@ board API — only the board slug goes in the URL; keyword/location filtering
 happens locally in the panel.
 
 > Honest note on "unlimited and free": Groq and NVIDIA free tiers have rate
-> limits and quotas. This removes Rezifi's paywall, it does not make any
+> limits and quotas. There is no paywall here, and it does not make any
 > provider unlimited.
 
 ## Panel tour
@@ -169,9 +170,9 @@ The side panel has seven tabs, in workflow order:
   `aria-live` status announcements, 3-channel disabled states, and
   `prefers-reduced-motion: reduce` support.
 
-## What is intentionally not replicated (v0.1.0)
+## What is intentionally out of scope (v0.1.0)
 
-- Rezifi account/sign-in, entitlements/paywall, goals, web app, and any
+- Accounts/sign-in, entitlements/paywall, goals, web app, and any
   cross-device sync. The Tracker is local to this browser (export CSV to back
   it up).
 - Tailored `.docx`/`.pdf` attachment — tailor output is LaTeX source (`.tex`);
@@ -222,7 +223,7 @@ and press **Test connection**.
 
 1. Open `chrome://extensions` in Chrome (or Edge/Brave).
 2. Turn on **Developer mode**.
-3. **Load unpacked** → select this folder (`rezifi-recreated`).
+3. **Load unpacked** → select this folder (`hasslifi-job`).
 4. Pin the icon, open a job posting, and press `Ctrl+Shift+Y` / `Command+Shift+Y`
    (or the toolbar icon) to open the side panel.
 5. In the panel: choose a provider, paste your API key, Test connection, fill

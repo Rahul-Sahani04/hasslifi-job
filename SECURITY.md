@@ -1,6 +1,6 @@
 # Security
 
-Rezifi Rebuilt (BYOK) runs locally as a Chrome extension. Your API key,
+Hasslifi Job (BYOK) runs locally as a Chrome extension. Your API key,
 profile, resume, saved answers, and tracked jobs are stored only in
 `chrome.storage.local` in your browser and are sent only to the LLM provider
 you configure in the panel.

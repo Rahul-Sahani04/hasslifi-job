@@ -205,10 +205,10 @@ $("exportJobsBtn").addEventListener("click", function () {
   var blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8" });
   var a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
-  a.download = "rezifi-jobs.csv";
+  a.download = "hasslifi-jobs.csv";
   a.click();
   setTimeout(function () { URL.revokeObjectURL(a.href); }, 2000);
-  setStatus("Exported " + savedJobs.length + " job(s) to rezifi-jobs.csv.", "ok");
+  setStatus("Exported " + savedJobs.length + " job(s) to hasslifi-jobs.csv.", "ok");
 });
 
 function renderTracker() {
@@ -2243,10 +2243,10 @@ if ($("exportProfileBtn")) {
       var blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json;charset=utf-8" });
       var a = document.createElement("a");
       a.href = URL.createObjectURL(blob);
-      a.download = "rezifi-profile-backup.json";
+      a.download = "hasslifi-profile-backup.json";
       a.click();
       setTimeout(function () { URL.revokeObjectURL(a.href); }, 2000);
-      setStatus("Exported profile, resume, and saved answers to rezifi-profile-backup.json.", "ok");
+      setStatus("Exported profile, resume, and saved answers to hasslifi-profile-backup.json.", "ok");
     });
   });
 }
@@ -2281,7 +2281,7 @@ if ($("importProfileBtn") && $("importProfileFile")) {
       }
       setStatus("Imported backup from " + file.name + ".", "ok");
     }).catch(function () {
-      setStatus("Could not import backup — check that it is a valid Rezifi JSON file.", "error");
+      setStatus("Could not import backup — check that it is a valid Hasslifi Job backup JSON file.", "error");
     });
   });
 }
