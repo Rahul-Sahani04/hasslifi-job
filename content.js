@@ -1002,7 +1002,7 @@
     }
   }
 
-  async function fillFieldAsync(el, profile, answers, idx) {
+  async function fillFieldAsync(el, profile, answers, idx, key) {
     if (isComboboxEl(el)) {
       prepareField(el);
       await delay(60);
@@ -1013,10 +1013,12 @@
     var r = fillOne(el, profile, answers, idx);
     if (!r.filled) return r;
     // Read back: did the value actually stick? Frameworks sometimes revert a
-    // set their state never saw. One retry with a different strategy.
+    // set their state never saw. One retry with a different strategy. A
+    // node the page has since remounted (detached) never counts as filled,
+    // even though its detached value trivially matches.
     for (var attempt = 0; attempt < 4; attempt++) {
       await delay(110);
-      if (Core.snapshotMatchesAnswer && Core.snapshotMatchesAnswer(r.value, snapshotOf(el))) return r;
+      if (el.isConnected && Core.snapshotMatchesAnswer && Core.snapshotMatchesAnswer(r.value, snapshotOf(el))) return r;
     }
     try {
       if (el.tagName === "SELECT") {
@@ -1026,23 +1028,31 @@
         if (!el.checked) el.checked = true;
         el.dispatchEvent(new Event("change", { bubbles: true }));
       } else {
+        // If the node we filled was remounted away, fill its replacement.
+        var curItem = key ? scanFieldEls().filter(function (s) { return s.key === key; })[0] : null;
+        var remounted = curItem && curItem.el !== el;
+        if (remounted) el = curItem.el;
         try { el.focus({ preventScroll: true }); } catch (e3) { /* noop */ }
-        var inserted = false;
-        try {
-          if (isContentEditableEl(el)) {
-            var selNow = window.getSelection();
-            if (selNow) selNow.selectAllChildren(el);
-          }
-          inserted = !!document.execCommand && document.execCommand("insertText", false, r.value == null ? "" : String(r.value));
-        } catch (e4) { inserted = false; }
-        if (!inserted) setValue(el, r.value);
+        if (remounted && !isContentEditableEl(el)) {
+          setValue(el, r.value);
+        } else {
+          var inserted = false;
+          try {
+            if (isContentEditableEl(el)) {
+              var selNow = window.getSelection();
+              if (selNow) selNow.selectAllChildren(el);
+            }
+            inserted = !!document.execCommand && document.execCommand("insertText", false, r.value == null ? "" : String(r.value));
+          } catch (e4) { inserted = false; }
+          if (!inserted) setValue(el, r.value);
+        }
         el.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "a" }));
         el.dispatchEvent(new KeyboardEvent("keyup", { bubbles: true, key: "a" }));
       }
     } catch (e5) { /* fall through to re-verify */ }
-    if (Core.snapshotMatchesAnswer && Core.snapshotMatchesAnswer(r.value, snapshotOf(el))) return r;
+    if (el.isConnected && Core.snapshotMatchesAnswer && Core.snapshotMatchesAnswer(r.value, snapshotOf(el))) return r;
     await delay(150);
-    if (Core.snapshotMatchesAnswer && Core.snapshotMatchesAnswer(r.value, snapshotOf(el))) return r;
+    if (el.isConnected && Core.snapshotMatchesAnswer && Core.snapshotMatchesAnswer(r.value, snapshotOf(el))) return r;
     return { label: r.label, skipped: "verify-failed", value: r.value };
   }
 
@@ -1117,21 +1127,35 @@
   }
 
   async function processItem(sess, item) {
-    if (sess.filledKeys[item.key] && !isChoiceEl(item.el)) return;
+    // The page may have re-rendered since this item was queued (Ashby/React
+    // remounts fields): fill the node that is in the DOM now, not a stale one.
+    var current = scanFieldEls().filter(function (s) { return s.key === item.key; })[0];
+    if (current) item = current;
+    else if (!item.el.isConnected) {
+      sess.processed++;
+      sess.retryKeys[item.key] = { label: item.key, reason: "no-answer" };
+      sessionProgress(sess);
+      return;
+    }
+    if (sess.filledKeys[item.key] && !isChoiceEl(item.el) &&
+        sess.filledEls && sess.filledEls[item.key] === item.el) return;
     await waitPersonIdle(sess);
     if (sess.cancelled) return;
     sess.currentLabel = item.key;
     var r;
     try {
-      r = await fillFieldAsync(item.el, sess.profile, sess.answers, item.idx);
+      r = await fillFieldAsync(item.el, sess.profile, sess.answers, item.idx, item.key);
     } catch (e) {
       r = { label: item.key, skipped: "error" };
     }
     sess.processed++;
     if (r.filled) {
+      var alreadyFilled = !!sess.filledKeys[item.key];
       sess.filledKeys[item.key] = true;
+      if (!sess.filledEls) sess.filledEls = {};
+      sess.filledEls[item.key] = item.el;
       if (sess.retryKeys[item.key]) delete sess.retryKeys[item.key];
-      sess.filled.push(r.label || item.key);
+      if (!alreadyFilled) sess.filled.push(r.label || item.key);
     } else if (RETRYABLE[r.skipped]) {
       sess.retryKeys[item.key] = { label: r.label || item.key, reason: r.skipped };
     } else {
@@ -1145,15 +1169,25 @@
   function scanForNew(sess, initial) {
     var scanned = scanFieldEls();
     var fresh = [];
+    var replaced = [];
     scanned.forEach(function (item) {
-      if (!sess.knownKeys[item.key]) {
-        sess.knownKeys[item.key] = true;
-        fresh.push(item);
+      var isNew = !sess.knownKeys[item.key];
+      var elChanged = !isNew && sess.elByKey[item.key] && sess.elByKey[item.key] !== item.el;
+      if (isNew || elChanged) {
+        sess.elByKey[item.key] = item.el;
+        if (isNew) {
+          sess.knownKeys[item.key] = true;
+          fresh.push(item);
+        } else {
+          // Same question, new DOM node (framework remounted the field):
+          // refill the replacement even if the old node was already filled.
+          replaced.push(item);
+        }
       }
     });
-    if (!fresh.length) return;
-    fresh.forEach(function (item) { enqueueEl(sess, item); });
-    if (!initial) {
+    if (!fresh.length && !replaced.length) return;
+    fresh.concat(replaced).forEach(function (item) { enqueueEl(sess, item); });
+    if (!initial && fresh.length) {
       var freshKeys = {};
       fresh.forEach(function (item) { freshKeys[item.key] = true; });
       var fields = collectFields().filter(function (f) { return freshKeys[f.groupKey]; });
@@ -1162,7 +1196,9 @@
   }
 
   async function runFillSession(sess) {
-    showHud("Filling… 0/" + sess.total);
+    // Sessions also run in frames that have no fields yet (late-rendered
+    // embedded forms); staying HUD-less there until something is queued.
+    if (sess.queue.length) showHud("Filling… 0/" + sess.total);
     var idleDeadline = Date.now() + 90000;
     while (!sess.cancelled) {
       if (sess.queue.length) {
@@ -1205,7 +1241,7 @@
       answers: msg.answers || {},
       cancelled: false, ending: false,
       filled: [], skipped: [], queue: [],
-      filledKeys: {}, retryKeys: {}, knownKeys: {},
+      filledKeys: {}, retryKeys: {}, knownKeys: {}, elByKey: {}, filledEls: {},
       processed: 0, total: 0, currentLabel: "", wake: null, observer: null
     };
     fillSession = sess;
@@ -1213,6 +1249,7 @@
     var scanned = scanFieldEls();
     scanned.forEach(function (item) {
       sess.knownKeys[item.key] = true;
+      sess.elByKey[item.key] = item.el;
       sess.queue.push(item);
     });
     sess.total = sess.queue.length;

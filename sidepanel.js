@@ -1366,10 +1366,11 @@ function learnAnswers(baseAnswers, byIdMap, units) {
 // Values currently typed/picked on the application page, so manual page
 // fills are remembered exactly like panel answers are.
 function harvestPageAnswers() {
-  return tabMessage({ type: "GET_FIELD_VALUES" })
-    .then(function (resp) {
-      if (!resp || !resp.ok || !resp.values) return {};
-      return resp.values;
+  return activeTab()
+    .then(function (tab) {
+      return ensureTabFrames(tab).then(function (frameIds) {
+        return harvestAllFrames(tab, frameIds);
+      });
     })
     .catch(function () { return {}; });
 }
@@ -1503,9 +1504,17 @@ function renderUnanswered(units, notes) {
 }
 
 function focusFieldOnPage(unit) {
-  tabMessage({ type: "FOCUS_FIELD", groupKey: unit.id })
-    .then(function (resp) {
-      if (resp && resp.ok && resp.found) {
+  activeTab()
+    .then(function (tab) {
+      return ensureTabFrames(tab).then(function (frameIds) {
+        return Promise.all(frameIds.map(function (fid) {
+          return frameMessage(tab, fid, { type: "FOCUS_FIELD", groupKey: unit.id }).catch(function () { return null; });
+        }));
+      });
+    })
+    .then(function (results) {
+      var resp = (results || []).filter(function (r) { return r && r.ok && r.found; })[0] || null;
+      if (resp) {
         setStatus("Highlighted on the page. Fill it there, then press \"Remember what I filled on the page\" — or just press Fill again — and I'll save that answer.", "ok");
       } else {
         setStatus("Couldn't find that field on the page any more (the page may have changed) — press Fill again to refresh the list.", "error");
@@ -1568,12 +1577,29 @@ function renderFillResult(result, note) {
 }
 
 // Fill the page with the given answers, show the summary, and re-ask about
-// whatever is still unanswered.
+// whatever is still unanswered. Sent to every frame: embedded application
+// forms (e.g. Ashby in an iframe) are not in the top frame.
 function fillAndShow(answers, note) {
-  return tabMessage({ type: "FILL_FORM", profile: gatherProfile(), answers: answers })
-    .then(function (resp) {
-      if (!resp || !resp.ok) throw new Error("Could not fill this page. Make sure the extension can run on this site (chrome:// and Web Store pages are blocked by Chrome).");
-      renderFillResult(resp.result, note);
+  return activeTab()
+    .then(function (tab) {
+      return ensureTabFrames(tab).then(function (frameIds) {
+        return Promise.all(frameIds.map(function (fid) {
+          return frameMessage(tab, fid, { type: "FILL_FORM", profile: gatherProfile(), answers: answers })
+            .catch(function () { return null; });
+        }));
+      });
+    })
+    .then(function (results) {
+      var merged = { filled: [], skipped: [] };
+      var anyOk = false;
+      (results || []).forEach(function (resp) {
+        if (!resp || !resp.ok || !resp.result) return;
+        anyOk = true;
+        (resp.result.filled || []).forEach(function (x) { merged.filled.push(x); });
+        (resp.result.skipped || []).forEach(function (x) { merged.skipped.push(x); });
+      });
+      if (!anyOk) throw new Error("Could not fill this page. Make sure the extension can run on this site (chrome:// and Web Store pages are blocked by Chrome).");
+      renderFillResult(merged, note);
       var ua = unansweredUnits(lastUnits, answers, gatherProfile());
       renderUnanswered(ua.units, ua.notes);
       if (ua.units.length) {
@@ -1638,10 +1664,18 @@ $("answersBtn").addEventListener("click", function () {
 
   setBusy(true);
   setStatus("Reading form fields on this tab…");
-  tabMessage({ type: "GET_FORM_FIELDS" })
-    .then(function (resp) {
-      if (!resp || !resp.ok) throw new Error("Could not read form fields on this tab. Open the application form first.");
-      units = buildQuestionUnits(resp.fields || []);
+  activeTab()
+    .then(function (tab) {
+      return ensureTabFrames(tab).then(function (frameIds) {
+        return scrapeAllFrames(tab, frameIds);
+      });
+    })
+    .then(function (scraped) {
+      var fields = [];
+      (scraped || []).forEach(function (s) {
+        (s.fields || []).forEach(function (f) { fields.push(f); });
+      });
+      units = buildQuestionUnits(fields);
       if (!units.length) {
         throw new Error("No answerable fields found on this tab. Open the application form page first, then try again.");
       }
@@ -1681,6 +1715,9 @@ function fillCurrentStepOnce(initialAnswers) {
   var answers = initialAnswers || {};
   var tab = null;
   var frameIdsWithFields = [];
+  var allFrameIds = [];
+  var sessionFrameIds = [];
+  function waitMs(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
   var sessionId = "fill_" + Date.now() + "_" + Math.random().toString(36).slice(2, 8);
   var lastNewAt = Date.now();
   var pendingNewUnits = [];
@@ -1722,6 +1759,9 @@ function fillCurrentStepOnce(initialAnswers) {
 
   function onNewFields(msg, senderFrameId) {
     lastNewAt = Date.now();
+    if (senderFrameId != null && frameIdsWithFields.indexOf(senderFrameId) < 0) {
+      frameIdsWithFields.push(senderFrameId);
+    }
     var fields = (msg.fields || []).map(function (f) {
       return Object.assign({}, f, { frameId: senderFrameId != null ? senderFrameId : (frameIdsWithFields[0] || 0) });
     });
@@ -1788,19 +1828,35 @@ function fillCurrentStepOnce(initialAnswers) {
       return ensureTabFrames(tab);
     })
     .then(function (frameIds) {
+      allFrameIds = frameIds;
+      // Sessions start in every ensured frame, not only frames that already
+      // show fields: embedded forms (e.g. Ashby in an iframe) often render
+      // their fields after this scrape, and their session reports them via
+      // REZI_NEW_FIELDS instead of being missed entirely.
+      sessionFrameIds = frameIds.slice();
       return scrapeAllFrames(tab, frameIds);
     })
     .then(function (scraped) {
-      var allFields = [];
-      scraped.forEach(function (s) {
-        if (s.fields && s.fields.length) frameIdsWithFields.push(s.frameId);
-        (s.fields || []).forEach(function (f) { allFields.push(Object.assign({}, f, { frameId: s.frameId })); });
-      });
-      lastUnits = buildQuestionUnits(allFields);
-      if (!lastUnits.length) {
-        throw new Error("No answerable fields found on this tab (checked every frame). Open the application form first, then try again.");
+      function collect(list) {
+        var allFields = [];
+        frameIdsWithFields = [];
+        list.forEach(function (s) {
+          if (s.fields && s.fields.length) frameIdsWithFields.push(s.frameId);
+          (s.fields || []).forEach(function (f) { allFields.push(Object.assign({}, f, { frameId: s.frameId })); });
+        });
+        lastUnits = buildQuestionUnits(allFields);
       }
-      return harvestAllFrames(tab, frameIdsWithFields);
+      collect(scraped);
+      if (lastUnits.length) return harvestAllFrames(tab, frameIdsWithFields);
+      return waitMs(2500).then(function () {
+        return scrapeAllFrames(tab, allFrameIds);
+      }).then(function (scraped2) {
+        collect(scraped2);
+        if (!lastUnits.length) {
+          throw new Error("No answerable fields found on this tab (checked every frame). Open the application form first, then try again.");
+        }
+        return harvestAllFrames(tab, frameIdsWithFields);
+      });
     })
     .then(function (harvested) {
       if (Object.keys(harvested).length) {
@@ -1820,7 +1876,7 @@ function fillCurrentStepOnce(initialAnswers) {
         onNewFields: onNewFields,
         onResult: onResult
       };
-      return Promise.all(frameIdsWithFields.map(function (fid) {
+      return Promise.all(sessionFrameIds.map(function (fid) {
         return frameMessage(tab, fid, {
           type: "START_FILL_SESSION", sessionId: sessionId, profile: profile, answers: answers
         }).catch(function () { return null; });
@@ -1866,7 +1922,7 @@ function fillCurrentStepOnce(initialAnswers) {
     })
     .then(function () { return waitQuiet(); })
     .then(function () {
-      return Promise.all(frameIdsWithFields.map(function (fid) {
+      return Promise.all(sessionFrameIds.map(function (fid) {
         return frameMessage(tab, fid, { type: "FILL_END", sessionId: sessionId }).catch(function () { return null; });
       }));
     })
@@ -1888,8 +1944,9 @@ function fillCurrentStepOnce(initialAnswers) {
     })
     .catch(function (err) {
       cleanup();
-      if (tab && frameIdsWithFields.length) {
-        frameIdsWithFields.forEach(function (fid) {
+      var cancelIds = sessionFrameIds.length ? sessionFrameIds : frameIdsWithFields;
+      if (tab && cancelIds.length) {
+        cancelIds.forEach(function (fid) {
           frameMessage(tab, fid, { type: "CANCEL_FILL_SESSION", sessionId: sessionId }).catch(function () { return null; });
         });
       }
