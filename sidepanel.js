@@ -1419,9 +1419,9 @@ $("answersBtn").addEventListener("click", function () {
 //  4. Fields that appear mid-session (REZI_NEW_FIELDS) join the same flow.
 //  5. When the page is quiet and no AI call is pending, end the sessions,
 //     merge their results, and ask the user about whatever remains.
-function runFillFlow() {
+function fillCurrentStepOnce(initialAnswers) {
   var noteParts = [];
-  var answers = {};
+  var answers = initialAnswers || {};
   var tab = null;
   var frameIdsWithFields = [];
   var sessionId = "fill_" + Date.now() + "_" + Math.random().toString(36).slice(2, 8);
@@ -1525,11 +1525,7 @@ function runFillFlow() {
     if (newUnitsTimer) clearTimeout(newUnitsTimer);
   }
 
-  return chrome.storage.local.get("answers")
-    .then(function (stored) {
-      answers = stored.answers || {};
-      return activeTab();
-    })
+  return activeTab()
     .then(function (t) {
       tab = t;
       return ensureTabFrames(tab);
@@ -1627,15 +1623,11 @@ function runFillFlow() {
         (r.skipped || []).forEach(function (x) { merged.skipped.push(x); });
       });
       cleanup();
-      renderFillResult(merged, noteParts.join(" "));
       var ua = unansweredUnits(lastUnits, answers, gatherProfile());
-      renderUnanswered(ua.units, ua.notes);
-      if (ua.units.length) {
-        setStatus(ua.units.length + " field(s) still need your answer — see \"Needs your answer\" below.");
-      } else {
-        setStatus("Fill finished. Review every field before continuing.", "ok");
-      }
-      return merged;
+      return {
+        merged: merged, answers: answers, tab: tab,
+        note: noteParts.join(" "), unanswered: ua.units.length
+      };
     })
     .catch(function (err) {
       cleanup();
@@ -1646,6 +1638,111 @@ function runFillFlow() {
       }
       throw err;
     });
+}
+
+// Opt-in step advance: after a verified, fully answered fill, the panel may
+// press the page's Next/Continue itself (never the final Submit) and refill
+// the next step. Off by default; stops on unanswered/unverified fields,
+// validation errors, an unchanged page, or after 10 steps.
+function autoAdvanceEnabled() {
+  var el = $("autoAdvanceInput");
+  return !!(el && el.checked);
+}
+
+function advanceInFrames(tab) {
+  return ensureTabFrames(tab)
+    .then(function (frameIds) {
+      return Promise.all(frameIds.map(function (fid) {
+        return frameMessage(tab, fid, { type: "ADVANCE_STEP" }).catch(function () { return null; });
+      }));
+    })
+    .then(function (results) {
+      var adv = { advanced: false, stepChanged: false, errors: [], label: "" };
+      (results || []).forEach(function (r) {
+        if (!r || !r.advanced) return;
+        adv.advanced = true;
+        if (r.label && !adv.label) adv.label = r.label;
+        if (r.stepChanged) adv.stepChanged = true;
+        (r.errors || []).forEach(function (e) {
+          if (adv.errors.indexOf(e) < 0) adv.errors.push(e);
+        });
+      });
+      return adv;
+    });
+}
+
+function runFillFlow() {
+  var allMerged = { filled: [], skipped: [] };
+  var notes = [];
+  var finalAnswers = {};
+  return chrome.storage.local.get("answers")
+    .then(function (stored) {
+      var answers = stored.answers || {};
+      var stepNum = 0;
+      function oneStep() {
+        return fillCurrentStepOnce(answers).then(function (res) {
+          answers = res.answers;
+          finalAnswers = res.answers;
+          (res.merged.filled || []).forEach(function (x) { allMerged.filled.push(x); });
+          (res.merged.skipped || []).forEach(function (x) { allMerged.skipped.push(x); });
+          if (res.note) notes.push(res.note);
+          if (!autoAdvanceEnabled()) return res;
+          if (res.unanswered > 0) {
+            notes.push("Auto-advance stopped: " + res.unanswered + " field(s) still need your answer.");
+            return res;
+          }
+          var bad = (res.merged.skipped || []).filter(function (s) {
+            return s.reason === "verify-failed" || s.reason === "error";
+          });
+          if (bad.length) {
+            notes.push("Auto-advance stopped: " + bad.length + " field(s) could not be verified on the page.");
+            return res;
+          }
+          if (stepNum >= 10) {
+            notes.push("Auto-advance stopped after 10 steps.");
+            return res;
+          }
+          setStatus("Filled. Advancing to the next step…");
+          return advanceInFrames(res.tab).then(function (adv) {
+            if (!adv.advanced) {
+              notes.push("Auto-advance: no Next/Continue button found — stopped here for your review.");
+              return res;
+            }
+            if (adv.errors.length) {
+              notes.push("Auto-advance stopped: the page reports " + adv.errors.join("; "));
+              return res;
+            }
+            if (!adv.stepChanged) {
+              notes.push("Auto-advance pressed " + (adv.label || "Next") + " but the page did not change — stopped for your review.");
+              return res;
+            }
+            stepNum++;
+            notes.push("Advanced past step " + stepNum + (adv.label ? " (" + adv.label + ")" : "") + ".");
+            return new Promise(function (r) { setTimeout(r, 700); }).then(oneStep);
+          });
+        });
+      }
+      return oneStep();
+    })
+    .then(function () {
+      renderFillResult(allMerged, notes.join(" "));
+      var ua = unansweredUnits(lastUnits, finalAnswers, gatherProfile());
+      renderUnanswered(ua.units, ua.notes);
+      if (ua.units.length) {
+        setStatus(ua.units.length + " field(s) still need your answer — see \"Needs your answer\" below.");
+      } else if (autoAdvanceEnabled()) {
+        setStatus("Auto-advance finished. Review the page before submitting — the final Submit is always yours.", "ok");
+      } else {
+        setStatus("Fill finished. Review every field before continuing.", "ok");
+      }
+      return allMerged;
+    });
+}
+
+if ($("autoAdvanceInput")) {
+  $("autoAdvanceInput").addEventListener("change", function () {
+    saveSoon({ autoAdvance: !!this.checked });
+  });
 }
 
 $("fillBtn").addEventListener("click", function () {
@@ -1767,8 +1864,9 @@ if (chrome.storage && chrome.storage.onChanged) {
 if (!document.querySelector('[role="tab"][aria-selected="true"]')) activateTab("tab-provider", false);
 
 if (chrome.storage && chrome.storage.local) {
-  chrome.storage.local.get(["settings", "settingsByProvider", "profile", "resumeText", "capturedJob", "uiTab", "jobSearch", "roleSearch", "savedJobs", "activeJobId"], function (stored) {
+  chrome.storage.local.get(["settings", "settingsByProvider", "profile", "resumeText", "capturedJob", "uiTab", "jobSearch", "roleSearch", "savedJobs", "activeJobId", "autoAdvance"], function (stored) {
     stored = stored || {};
+    if ($("autoAdvanceInput") && stored.autoAdvance != null) $("autoAdvanceInput").checked = !!stored.autoAdvance;
     // Per-provider slots; the legacy flat settings seed their provider's slot
     // on first load after upgrading (see Core.normalizeSettingsByProvider).
     providerSlots = Core.normalizeSettingsByProvider(stored.settingsByProvider, stored.settings || {});

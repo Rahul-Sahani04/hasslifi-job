@@ -1235,6 +1235,68 @@
     wakeSession(sess);
   }
 
+  // ---- Step advance (opt-in from the panel; never final submit) -----------------
+  function pageSignature() {
+    var head = document.querySelector("h1, h2, [role='heading'][aria-level='1'], [role='heading'][aria-level='2']");
+    var marker = document.querySelector("fieldset legend, form h1, form h2, form h3");
+    var s = location.href + "|" + (head ? collapseWs(textOf(head)) : "") + "|" +
+      (marker ? collapseWs(textOf(marker)) : "") + "|" + collapseWs(textOf(document.body)).slice(0, 600);
+    var hash = 0;
+    for (var i = 0; i < s.length; i++) hash = ((hash * 31) + s.charCodeAt(i)) | 0;
+    return String(hash) + ":" + s.length;
+  }
+
+  function validationErrors() {
+    var errs = [];
+    function add(t) {
+      t = collapseWs(t || "");
+      if (t && t.length <= 200 && errs.indexOf(t) < 0 && errs.length < 3) errs.push(t);
+    }
+    allRoots().forEach(function (root) {
+      root.querySelectorAll("[role='alert']").forEach(function (el) {
+        if (el.getClientRects && el.getClientRects().length) add(textOf(el));
+      });
+      root.querySelectorAll("[aria-invalid='true']").forEach(function (el) {
+        add("Invalid field: " + (humanLabelFor(el) || labelFor(el) || prettyName(el)));
+      });
+    });
+    return errs;
+  }
+
+  var NEXT_LABEL = /^(save\s*(and\s*)?&?\s*continue|next(\s+step)?|continue|proceed|go\s+(to\s+)?(the\s+)?(next|step)\b.*|review( your)? (application|answers)|continue to\b.*|next:.*)$/i;
+  var DENY_LABEL = /\b(submit|send|apply|finish|complete|final)\b/i;
+
+  async function advanceStep() {
+    var before = pageSignature();
+    var candidates = [];
+    allRoots().forEach(function (root) {
+      root.querySelectorAll("button, [role='button'], input[type='button'], input[type='submit']").forEach(function (el) {
+        candidates.push(el);
+      });
+    });
+    var btn = null;
+    var btnLabel = "";
+    for (var i = 0; i < candidates.length && !btn; i++) {
+      var el = candidates[i];
+      if (el.disabled || !visible(el) || !clickableInFormBody(el)) continue;
+      var raw = collapseWs(el.innerText || el.textContent || el.value || "");
+      var label = raw.replace(/[→›»>]+$/, "").trim();
+      if (!label || label.length > 40) continue;
+      var isSaveContinue = /^save\s*(and\s*)?&?\s*continue/i.test(label);
+      if (!isSaveContinue && DENY_LABEL.test(label)) continue;
+      if (NEXT_LABEL.test(label)) { btn = el; btnLabel = label; }
+    }
+    if (!btn) return { advanced: false, stepChanged: false, errors: validationErrors(), label: "" };
+    safeClick(btn);
+    await delay(1100);
+    return {
+      advanced: true,
+      label: btnLabel,
+      stepChanged: pageSignature() !== before,
+      errors: validationErrors()
+    };
+  }
+
   var bootTimer = setTimeout(function () {
     try {
       var job = extractJob();
@@ -1303,6 +1365,14 @@
       if (fillSession && (!msg.sessionId || String(msg.sessionId) === fillSession.id)) cancelFillSession("panel");
       sendResponse({ ok: true });
       return undefined;
+    }
+    if (msg.type === "ADVANCE_STEP") {
+      advanceStep().then(function (r) {
+        sendResponse(Object.assign({ ok: true }, r));
+      }).catch(function (err) {
+        sendResponse({ ok: false, advanced: false, stepChanged: false, errors: [], error: String((err && err.message) || err) });
+      });
+      return true;
     }
     if (msg.type === "FILL_FORM") {
       try { sendResponse({ ok: true, result: fillForm(msg.profile, msg.answers) }); }

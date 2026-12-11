@@ -199,8 +199,9 @@
 
       <section role="tabpanel" id="panel-autofill" class="panel" aria-labelledby="tab-autofill" tabindex="0" hidden>
         <h2>Autofill this page</h2>
-        <p class="hint callout">Fills from your profile and saved answers, and asks your provider to answer any fields on this page those do not cover (including radio/checkbox groups and unlabelled fields). Anything still unanswered is listed under “Needs your answer” — answer in the panel or fill it on the page yourself (then press “Remember what I filled on the page”); either way it is saved and reused. Never fills passwords, PAN/Aadhaar/SSN, bank/card, or file uploads, and never presses Next/Submit/Apply — review each page yourself, then press Fill again on the next page.</p>
+        <p class="hint callout">Fills from your profile and saved answers, and asks your provider to answer any fields on this page those do not cover (including radio/checkbox groups and unlabelled fields). Anything still unanswered is listed under “Needs your answer” — answer in the panel or fill it on the page yourself (then press “Remember what I filled on the page”); either way it is saved and reused. Never fills passwords, PAN/Aadhaar/SSN, bank/card, or file uploads, and never presses the final Submit/Apply. Next-step advance is off unless you tick “Auto-advance” above.</p>
         <button id="fillBtn" class="btn-primary" type="button">Fill application on this page</button>
+        <label class="check"><input type="checkbox" id="autoAdvanceInput" name="autoAdvance" /> Auto-advance to the next step after filling (never presses the final Submit/Apply)</label>
         <div id="fillSummary" class="msg" aria-live="polite"></div>
         <section id="unansweredBox" aria-labelledby="unansweredHeading" hidden>
           <h3 id="unansweredHeading">Needs your answer</h3>
