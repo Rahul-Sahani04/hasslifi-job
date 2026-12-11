@@ -10,9 +10,12 @@
   }
 
   function stripHtml(html) {
-    var div = document.createElement("div");
-    div.innerHTML = html || "";
-    return (div.innerText || div.textContent || "").trim();
+    if (!html) return "";
+    if (typeof DOMParser !== "undefined") {
+      var doc = new DOMParser().parseFromString(String(html), "text/html");
+      return (doc.body && doc.body.textContent ? doc.body.textContent : "").trim();
+    }
+    return String(html).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
   }
 
   function firstText(selectors) {

@@ -105,14 +105,40 @@ function saveSettings() {
 }
 function saveProfile() { saveSoon({ profile: gatherProfile() }); }
 function saveResume() { saveSoon({ resumeText: $("resumeArea").value }); }
-function saveJob() { saveSoon({ capturedJob: gatherJob() }); }
+function saveJob() {
+  saveSoon({ capturedJob: gatherJob() });
+  updateActiveJobBar();
+}
 
 function persistSavedJobs() { saveSoon({ savedJobs: savedJobs, activeJobId: activeJobId }); }
+
+var dateFormatter = typeof Intl !== "undefined" && Intl.DateTimeFormat
+  ? new Intl.DateTimeFormat(undefined, { dateStyle: "medium" })
+  : null;
 
 function fmtDate(v) {
   if (v == null || v === "") return "";
   var d = new Date(v);
-  return isNaN(d.getTime()) ? String(v) : d.toLocaleDateString();
+  if (isNaN(d.getTime())) return String(v);
+  return dateFormatter ? dateFormatter.format(d) : d.toLocaleDateString();
+}
+
+function updateActiveJobBar() {
+  var bar = $("activeJobBar");
+  if (!bar) return;
+  var titleEl = $("jobTitleInput");
+  var companyEl = $("jobCompanyInput");
+  var title = titleEl ? titleEl.value.trim() : "";
+  var company = companyEl ? companyEl.value.trim() : "";
+  bar.replaceChildren();
+  if (!title && !company) {
+    bar.textContent = "No active job — capture or paste one in the Job tab.";
+    return;
+  }
+  bar.appendChild(document.createTextNode("Active job: "));
+  var strong = document.createElement("strong");
+  strong.textContent = (title || "Untitled role") + (company ? " — " + company : "");
+  bar.appendChild(strong);
 }
 
 // Upsert whatever is currently in the Job tab into the tracker and make it
@@ -189,7 +215,7 @@ function renderTracker() {
   var list = $("trackerList");
   if (!list) return;
   if ($("trackerEmpty")) $("trackerEmpty").hidden = savedJobs.length > 0;
-  list.innerHTML = "";
+  list.replaceChildren();
   savedJobs.forEach(function (job) {
     var card = panelEl("div", "tracker-card");
     card.appendChild(panelEl("p", "tracker-title",
@@ -263,8 +289,25 @@ function renderTracker() {
     }
     var delBtn = panelEl("button", "btn-secondary tracker-delete", "Delete");
     delBtn.type = "button";
+    var confirmBtn = panelEl("button", "btn-secondary tracker-delete", "Confirm delete");
+    confirmBtn.type = "button";
+    confirmBtn.hidden = true;
+    var cancelBtn = panelEl("button", "btn-secondary", "Cancel");
+    cancelBtn.type = "button";
+    cancelBtn.hidden = true;
     delBtn.addEventListener("click", function () {
-      if (!confirm("Delete “" + (job.title || "this job") + "” from the Tracker? Its saved outputs go too.")) return;
+      delBtn.hidden = true;
+      confirmBtn.hidden = false;
+      cancelBtn.hidden = false;
+      cancelBtn.focus();
+    });
+    cancelBtn.addEventListener("click", function () {
+      confirmBtn.hidden = true;
+      cancelBtn.hidden = true;
+      delBtn.hidden = false;
+      delBtn.focus();
+    });
+    confirmBtn.addEventListener("click", function () {
       savedJobs = savedJobs.filter(function (j) { return j.id !== job.id; });
       if (activeJobId === job.id) activeJobId = "";
       persistSavedJobs();
@@ -272,6 +315,8 @@ function renderTracker() {
       setStatus("Removed from Tracker.", "ok");
     });
     acts.appendChild(delBtn);
+    acts.appendChild(confirmBtn);
+    acts.appendChild(cancelBtn);
     card.appendChild(acts);
     list.appendChild(card);
   });
@@ -281,7 +326,7 @@ function renderProviderOptions() {
   var settings = gatherSettings();
   var p = Core.providerFor(settings);
   var list = $("modelList");
-  list.innerHTML = "";
+  list.replaceChildren();
   (p.models || []).forEach(function (m) {
     var opt = document.createElement("option");
     opt.value = m;
@@ -395,6 +440,7 @@ function fillJobFields(job) {
   Object.keys(map).forEach(function (k) {
     if (job[k] != null) $(map[k]).value = job[k];
   });
+  updateActiveJobBar();
 }
 
 function refreshJob(silent) {
@@ -602,7 +648,7 @@ function renderSearchResults() {
   if (!input) return;
   var links = buildSearchLinks(input);
   var list = $("searchResults");
-  list.innerHTML = "";
+  list.replaceChildren();
   links.forEach(function (link) {
     var item = document.createElement("li");
     var anchor = document.createElement("a");
@@ -657,7 +703,7 @@ function toggleSearchPhrase(phrase, btn) {
   saveJobSearch();
   refreshSuggestionChips();
   if (input.value.trim()) renderSearchResults();
-  else $("searchResults").innerHTML = "";
+  else $("searchResults").replaceChildren();
 }
 
 function toggleSuggestedKeyword(keyword, btn) {
@@ -674,8 +720,8 @@ function renderRoleSuggestions(suggested) {
   var rolesList = $("roleSuggestions");
   var chipsList = $("keywordSuggestions");
   if (!box || !rolesList || !chipsList) return;
-  rolesList.innerHTML = "";
-  chipsList.innerHTML = "";
+  rolesList.replaceChildren();
+  chipsList.replaceChildren();
   box.hidden = !(lastRoleSearch.roles.length || lastRoleSearch.keywords.length);
   lastRoleSearch.roles.forEach(function (role) {
     var item = document.createElement("li");
@@ -716,7 +762,7 @@ $("roleSearchBtn").addEventListener("click", function () {
   } catch (e) { setStatus(e.message, "error"); return; }
 
   setBusy(true);
-  setStatus("Reading your resume text and suggesting roles/keywords...");
+  setStatus("Reading your resume text and suggesting roles/keywords…");
   llm(Core.roleSearchMessages(ctx()), { temperature: 0.2, maxTokens: 1024 })
     .then(function (text) {
       var suggested = Core.normalizeRoleSearch(Core.parseJsonLoose(text));
@@ -759,7 +805,7 @@ function boardJobIsSaved(job) {
 function renderBoardResults() {
   var list = $("boardResults");
   if (!list) return;
-  list.innerHTML = "";
+  list.replaceChildren();
   currentBoardJobs.slice(0, 100).forEach(function (job) {
     var li = document.createElement("li");
     var card = panelEl("div", "tracker-card");
@@ -909,23 +955,52 @@ function updateDownloadButton() {
   if (btn) btn.textContent = lastAction === "tailored-resume" ? "Download .tex" : "Download .txt";
 }
 
+function createBufferedOutputWriter(area) {
+  var pending = "";
+  var rafId = 0;
+  function flush() {
+    rafId = 0;
+    if (!pending) return;
+    area.value += pending;
+    pending = "";
+  }
+  return {
+    append: function (delta) {
+      if (!delta) return;
+      pending += delta;
+      if (!rafId && typeof requestAnimationFrame === "function") {
+        rafId = requestAnimationFrame(flush);
+      } else if (!rafId) {
+        flush();
+      }
+    },
+    flush: function () {
+      if (rafId && typeof cancelAnimationFrame === "function") cancelAnimationFrame(rafId);
+      flush();
+    }
+  };
+}
+
 function runGeneration(kind, messages, options) {
   options = options || {};
   setBusy(true);
   lastAction = kind;
-  $("outputArea").value = "";
-  setStatus("Calling your provider... streaming reply below (free tiers can be slow or rate-limited)");
+  var outArea = $("outputArea");
+  outArea.value = "";
+  var writer = createBufferedOutputWriter(outArea);
+  setStatus("Calling your provider… streaming reply below (free tiers can be slow or rate-limited)");
   var callerOnDelta = options.onDelta;
   var streamOptions = Object.assign({}, options, {
     onDelta: function (delta) {
-      $("outputArea").value += delta;
+      writer.append(delta);
       if (callerOnDelta) callerOnDelta(delta);
     }
   });
   return llm(messages, streamOptions)
     .then(function (text) {
+      writer.flush();
       if (kind === "tailored-resume") text = Core.stripCodeFence(text);
-      $("outputArea").value = text;
+      outArea.value = text;
       // Attach this output (and any parsed match score) to the saved job.
       var rec = ensureCurrentJobSaved();
       if (rec) {
@@ -958,7 +1033,7 @@ function runGeneration(kind, messages, options) {
 $("testBtn").addEventListener("click", function () {
   saveSettings();
   setBusy(true);
-  setStatus("Testing connection...");
+  setStatus("Testing connection…");
   llm([{ role: "user", content: "Reply with exactly: OK" }], { temperature: 0, maxTokens: 512 })
     .then(function (text) {
       setStatus("Connected. Provider replied: " + String(text).trim().slice(0, 80), "ok");
@@ -991,7 +1066,7 @@ $("keywordBtn").addEventListener("click", function () {
   if (!job.description.trim()) { setStatus("Add a job description first (capture the tab or paste it).", "error"); return; }
   if (!resume.trim()) { setStatus("Add your resume text in the Profile tab first.", "error"); return; }
   var cov = Core.keywordCoverage(resume, job.description);
-  box.innerHTML = "";
+  box.replaceChildren();
   box.appendChild(panelEl("p", "kw-coverage",
     "Keyword coverage: " + cov.coverage + "% (" + cov.present.length + " of " + cov.checked.length + " checked terms in your resume)"));
   function kwList(heading, terms, cls) {
@@ -1184,32 +1259,43 @@ function renderUnanswered(units, notes) {
   var box = $("unansweredBox");
   var list = $("unansweredList");
   if (!box || !list) return;
-  list.innerHTML = "";
+  list.replaceChildren();
   box.hidden = !lastUnanswered.length;
   lastUnanswered.forEach(function (u, i) {
     var wrap = panelEl("div", "user-q");
     wrap.setAttribute("data-unit-id", u.id);
     wrap.setAttribute("data-unit-type", u.type || "text");
-    wrap.appendChild(panelEl("p", "user-q-text", u.question || u.id));
-    if (u.context && u.context !== u.question) {
-      wrap.appendChild(panelEl("p", "user-q-context", u.context));
-    }
-    if (notes && notes[u.id]) {
-      wrap.appendChild(panelEl("p", "user-q-note", "Saved answer didn't match any option (" + notes[u.id] + ") — please pick or type your answer:"));
-    }
     var opts = u.options || [];
-    if ((u.type === "radio" || u.type === "checkbox") && opts.length) {
+    var isChoiceGroup = (u.type === "radio" || u.type === "checkbox") && opts.length;
+    if (!isChoiceGroup) {
+      wrap.appendChild(panelEl("p", "user-q-text", u.question || u.id));
+      if (u.context && u.context !== u.question) {
+        wrap.appendChild(panelEl("p", "user-q-context", u.context));
+      }
+      if (notes && notes[u.id]) {
+        wrap.appendChild(panelEl("p", "user-q-note", "Saved answer didn't match any option (" + notes[u.id] + ") — please pick or type your answer:"));
+      }
+    }
+    if (isChoiceGroup) {
+      var fs = panelEl("fieldset", "user-q-group");
+      fs.appendChild(panelEl("legend", "user-q-text", u.question || u.id));
+      if (u.context && u.context !== u.question) {
+        fs.appendChild(panelEl("p", "user-q-context", u.context));
+      }
+      if (notes && notes[u.id]) {
+        fs.appendChild(panelEl("p", "user-q-note", "Saved answer didn't match any option (" + notes[u.id] + ") — please pick or type your answer:"));
+      }
       opts.forEach(function (opt) {
         var lab = panelEl("label", "check");
         var inp = document.createElement("input");
         inp.type = u.type;
         inp.value = opt;
         inp.name = "manual_q_" + i;
-        inp.setAttribute("aria-label", opt);
         lab.appendChild(inp);
         lab.appendChild(document.createTextNode(opt));
-        wrap.appendChild(lab);
+        fs.appendChild(lab);
       });
+      wrap.appendChild(fs);
     } else if (u.type === "select" && opts.length) {
       var sel = document.createElement("select");
       sel.setAttribute("aria-label", u.question || u.id);
@@ -1297,7 +1383,7 @@ function renderFillResult(result, note) {
   if (todoSkipped.length) {
     lines.push("", "Skipped — do these yourself:");
     todoSkipped.slice(0, 40).forEach(function (s) { lines.push("- " + s.label + " [" + s.reason + "]"); });
-    if (todoSkipped.length > 40) lines.push("- ...and " + (todoSkipped.length - 40) + " more");
+    if (todoSkipped.length > 40) lines.push("- …and " + (todoSkipped.length - 40) + " more");
   }
   if (notSelected.length) {
     lines.push("", "Not selected (" + notSelected.length + "): " + notSelected.map(function (s) { return s.label; }).join(", "));
@@ -1334,7 +1420,7 @@ $("saveManualBtn").addEventListener("click", function () {
     return;
   }
   setBusy(true);
-  setStatus("Saving your answers and filling the page...");
+  setStatus("Saving your answers and filling the page…");
   chrome.storage.local.get("answers")
     .then(function (stored) {
       var learned = learnAnswers(stored.answers || {}, manual, lastUnits);
@@ -1350,7 +1436,7 @@ $("saveManualBtn").addEventListener("click", function () {
 
 $("rememberPageBtn").addEventListener("click", function () {
   setBusy(true);
-  setStatus("Reading what you filled on the page...");
+  setStatus("Reading what you filled on the page…");
   harvestPageAnswers()
     .then(function (values) {
       if (!Object.keys(values).length) {
@@ -1380,7 +1466,7 @@ $("answersBtn").addEventListener("click", function () {
   catch (e) { setStatus(e.message, "error"); return; }
 
   setBusy(true);
-  setStatus("Reading form fields on this tab...");
+  setStatus("Reading form fields on this tab…");
   tabMessage({ type: "GET_FORM_FIELDS" })
     .then(function (resp) {
       if (!resp || !resp.ok) throw new Error("Could not read form fields on this tab. Open the application form first.");
@@ -1388,7 +1474,7 @@ $("answersBtn").addEventListener("click", function () {
       if (!units.length) {
         throw new Error("No answerable fields found on this tab. Open the application form page first, then try again.");
       }
-      setStatus("Asking your provider to answer " + units.length + " question(s) (each radio/checkbox group counts once, with its options)...");
+      setStatus("Asking your provider to answer " + units.length + " question(s) (each radio/checkbox group counts once, with its options)…");
       $("outputArea").value = "";
       return generateAnswers(units);
     })
@@ -1747,7 +1833,7 @@ if ($("autoAdvanceInput")) {
 
 $("fillBtn").addEventListener("click", function () {
   setBusy(true);
-  setStatus("Reading form fields on this tab (all frames)...");
+  setStatus("Reading form fields on this tab (all frames)…");
   saveProfile();
   runFillFlow()
     .catch(function (err) { setStatus(err.message, "error"); })
@@ -1799,13 +1885,16 @@ $("extractProfileBtn").addEventListener("click", function () {
   } catch (e) { setStatus(e.message, "error"); return; }
 
   setBusy(true);
-  $("outputArea").value = "";
-  setStatus("Extracting profile fields from your resume...");
+  var outArea = $("outputArea");
+  outArea.value = "";
+  var writer = createBufferedOutputWriter(outArea);
+  setStatus("Extracting profile fields from your resume…");
   llm(Core.profileExtractMessages($("resumeArea").value), {
     temperature: 0.1,
-    onDelta: function (delta) { $("outputArea").value += delta; }
+    onDelta: function (delta) { writer.append(delta); }
   })
     .then(function (text) {
+      writer.flush();
       var extracted = Core.normalizeProfile(Core.parseJsonLoose(text));
       var filled = [];
       PROFILE_FIELDS.forEach(function (k) {
@@ -1830,6 +1919,16 @@ $("extractProfileBtn").addEventListener("click", function () {
   $(id).addEventListener("input", function () { renderProviderOptions(); saveSettings(); });
   $(id).addEventListener("change", function () { renderProviderOptions(); saveSettings(); });
 });
+if ($("toggleApiKeyBtn")) {
+  $("toggleApiKeyBtn").addEventListener("click", function () {
+    var inp = $("apiKeyInput");
+    var show = inp.type === "password";
+    inp.type = show ? "text" : "password";
+    this.setAttribute("aria-pressed", show ? "true" : "false");
+    this.setAttribute("aria-label", show ? "Hide API key" : "Show API key");
+    this.textContent = show ? "Hide" : "Show";
+  });
+}
 // Switching provider: save the outgoing provider's inputs under its own slot
 // first, then load the incoming provider's saved key/model/base URL.
 $("providerSelect").addEventListener("change", function () {
@@ -1918,9 +2017,11 @@ if (chrome.storage && chrome.storage.local) {
         });
     }
     activeJobId = String(stored.activeJobId || "");
+    updateActiveJobBar();
     renderTracker();
     refreshJob(true);
   });
 } else {
+  updateActiveJobBar();
   renderProviderOptions();
 }

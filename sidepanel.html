@@ -11,12 +11,12 @@
   <body>
     <a class="skip-link" href="#main">Skip to panel content</a>
     <header>
-      <h1>Rezifi Rebuilt <span class="badge">BYOK</span></h1>
-      <p>Unofficial clean-room recreation. Uses your own Groq / NVIDIA NIM key — no Rezifi account or paywall. Free provider tiers are rate-limited, not unlimited.</p>
+      <h1><span translate="no">Rezifi Rebuilt</span> <span class="badge" translate="no">BYOK</span></h1>
+      <p>Unofficial clean-room recreation. Uses your own <span translate="no">Groq</span> / <span translate="no">NVIDIA NIM</span> key — no Rezifi account or paywall. Free provider tiers are rate-limited.</p>
     </header>
 
     <main id="main" tabindex="-1">
-      <nav class="tabs" aria-label="Panel sections">
+      <div class="tabs">
         <div role="tablist" id="panelTabs" aria-label="Rezifi panel sections">
           <button type="button" role="tab" id="tab-provider" class="tab" aria-controls="panel-provider" aria-selected="true" title="AI provider">Provider</button>
           <button type="button" role="tab" id="tab-find" class="tab" aria-controls="panel-find" aria-selected="false" tabindex="-1" title="Find jobs">Find</button>
@@ -26,8 +26,9 @@
           <button type="button" role="tab" id="tab-generate" class="tab" aria-controls="panel-generate" aria-selected="false" tabindex="-1" title="Generate">Generate</button>
           <button type="button" role="tab" id="tab-autofill" class="tab" aria-controls="panel-autofill" aria-selected="false" tabindex="-1" title="Autofill this page">Fill</button>
         </div>
-      </nav>
+      </div>
 
+      <p id="activeJobBar" class="active-job-bar" aria-live="polite"></p>
       <p id="statusMsg" class="msg" role="status" aria-live="polite"></p>
 
       <section role="tabpanel" id="panel-provider" class="panel" aria-labelledby="tab-provider" tabindex="0">
@@ -40,7 +41,10 @@
           </select>
         </label>
         <label for="apiKeyInput">API key
-          <input id="apiKeyInput" name="apiKey" type="password" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="Paste your own key — stored only in this browser" />
+          <span class="input-with-action">
+            <input id="apiKeyInput" name="apiKey" type="password" autocomplete="new-password" spellcheck="false" autocapitalize="off" placeholder="Paste your own key — stored only in this browser" />
+            <button id="toggleApiKeyBtn" class="btn-secondary btn-compact" type="button" aria-label="Show API key" aria-pressed="false">Show</button>
+          </span>
         </label>
         <label for="modelInput">Model
           <input id="modelInput" name="model" list="modelList" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="provider default if blank" />
@@ -121,7 +125,7 @@
         <label for="jobTitleInput">Title <input id="jobTitleInput" name="jobTitle" autocomplete="off" /></label>
         <label for="jobCompanyInput">Company <input id="jobCompanyInput" name="jobCompany" autocomplete="off" /></label>
         <label for="jobLocationInput">Location <input id="jobLocationInput" name="jobLocation" autocomplete="off" /></label>
-        <label for="jobUrlInput">URL <input id="jobUrlInput" name="jobUrl" inputmode="url" spellcheck="false" autocomplete="off" /></label>
+        <label for="jobUrlInput">URL <input id="jobUrlInput" name="jobUrl" type="url" inputmode="url" spellcheck="false" autocomplete="off" /></label>
         <div class="grid">
           <label for="jobSalaryInput">Salary (from posting, if listed) <input id="jobSalaryInput" name="jobSalary" autocomplete="off" placeholder="e.g. USD 80000–120000/year" /></label>
           <label for="jobPostedInput">Date posted <input id="jobPostedInput" name="jobPosted" autocomplete="off" placeholder="from posting JSON-LD" /></label>
@@ -152,7 +156,7 @@
         <div class="grid">
           <label for="p_fullName">Full name <input id="p_fullName" name="fullName" autocomplete="name" /></label>
           <label for="p_email">Email <input id="p_email" name="email" type="email" autocomplete="email" spellcheck="false" /></label>
-          <label for="p_phone">Phone <input id="p_phone" name="phone" inputmode="tel" autocomplete="tel" /></label>
+          <label for="p_phone">Phone <input id="p_phone" name="phone" type="tel" inputmode="tel" autocomplete="tel" /></label>
           <label for="p_location">Location (city, country) <input id="p_location" name="location" autocomplete="address-level2" /></label>
           <label for="p_country">Country <input id="p_country" name="country" autocomplete="country-name" /></label>
           <label for="p_currentCompany">Current company <input id="p_currentCompany" name="currentCompany" autocomplete="organization" /></label>
@@ -199,7 +203,7 @@
 
       <section role="tabpanel" id="panel-autofill" class="panel" aria-labelledby="tab-autofill" tabindex="0" hidden>
         <h2>Autofill this page</h2>
-        <p class="hint callout">Fills from your profile and saved answers, and asks your provider to answer any fields on this page those do not cover (including radio/checkbox groups and unlabelled fields). Anything still unanswered is listed under “Needs your answer” — answer in the panel or fill it on the page yourself (then press “Remember what I filled on the page”); either way it is saved and reused. Never fills passwords, PAN/Aadhaar/SSN, bank/card, or file uploads, and never presses the final Submit/Apply. Next-step advance is off unless you tick “Auto-advance” above.</p>
+        <p class="hint callout">Fills from your profile, saved answers, and AI for remaining fields. Anything still unanswered appears under “Needs your answer” below. Never fills passwords, tax/ID numbers, bank/card, or file uploads, and never submits. Auto-advance is off unless ticked below.</p>
         <button id="fillBtn" class="btn-primary" type="button">Fill application on this page</button>
         <label class="check"><input type="checkbox" id="autoAdvanceInput" name="autoAdvance" /> Auto-advance to the next step after filling (never presses the final Submit/Apply)</label>
         <div id="fillSummary" class="msg" aria-live="polite"></div>
