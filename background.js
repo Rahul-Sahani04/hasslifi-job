@@ -74,6 +74,99 @@ if (chrome.webNavigation && chrome.webNavigation.onHistoryStateUpdated) {
   });
 }
 
+async function runChatRequest(msg, onDelta, signal) {
+  var stored = await chrome.storage.local.get("settings");
+  var settings = stored.settings || {};
+  var req = ReziCore.buildChatRequest(settings, msg.messages || [], {
+    temperature: msg.temperature,
+    maxTokens: msg.maxTokens,
+    stream: true
+  });
+  var init = Object.assign({}, req.init);
+  if (signal) init.signal = signal;
+  var resp = await fetch(req.url, init);
+  if (!resp.ok) {
+    var raw = await resp.text();
+    var errJson = null;
+    try { errJson = JSON.parse(raw); } catch (e) { /* non-JSON error body */ }
+    var detail =
+      (errJson && errJson.error && (errJson.error.message || errJson.error)) ||
+      (errJson && errJson.message) ||
+      raw.slice(0, 300) ||
+      resp.statusText;
+    throw new Error("Provider HTTP " + resp.status + ": " + detail);
+  }
+
+  var text = "";
+  var model;
+  var contentType = resp.headers.get("content-type") || "";
+  if (resp.body && contentType.indexOf("text/event-stream") >= 0) {
+    var reader = resp.body.getReader();
+    var decoder = new TextDecoder();
+    var buffer = "";
+    var doneStreaming = false;
+    function handleLine(line) {
+      var parsed = ReziCore.deltaFromSseLine(line);
+      if (!parsed) return;
+      if (parsed.done) doneStreaming = true;
+      if (parsed.content) {
+        text += parsed.content;
+        if (onDelta) onDelta(parsed.content);
+      }
+    }
+    for (;;) {
+      var read = await reader.read();
+      if (read.done) break;
+      buffer += decoder.decode(read.value, { stream: true });
+      var lines = buffer.split("\n");
+      buffer = lines.pop() || "";
+      for (var i = 0; i < lines.length; i++) handleLine(lines[i]);
+      if (doneStreaming) { try { await reader.cancel(); } catch (e) { /* already finished */ } break; }
+    }
+    buffer += decoder.decode();
+    if (buffer.trim()) handleLine(buffer);
+  } else {
+    // Provider ignored stream:true and returned a normal JSON completion.
+    var json = await resp.json();
+    model = json && json.model;
+    text = ReziCore.extractChatText(json);
+  }
+  if (!text.trim()) throw new Error("Provider returned an empty reply. Try another model.");
+  return { ok: true, text: text, model: model };
+}
+
+chrome.runtime.onConnect.addListener(function (port) {
+  if (!port || port.name !== "llm-chat") return;
+  var controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+  var disconnected = false;
+  port.onDisconnect.addListener(function () {
+    disconnected = true;
+    if (controller) controller.abort();
+  });
+  port.onMessage.addListener(function (msg) {
+    if (!msg || msg.type !== "LLM_CHAT") return;
+    runChatRequest(
+      msg,
+      function (delta) {
+        if (!disconnected) {
+          try { port.postMessage({ type: "delta", delta: delta }); } catch (e) { /* port closed */ }
+        }
+      },
+      controller ? controller.signal : undefined
+    ).then(function (res) {
+      if (!disconnected) {
+        try { port.postMessage({ type: "done", text: res.text, model: res.model }); } catch (e) { /* port closed */ }
+      }
+    }).catch(function (err) {
+      if (!disconnected) {
+        try {
+          port.postMessage({ type: "error", error: err && err.message ? err.message : String(err) });
+        } catch (e) { /* port closed */ }
+      }
+    });
+  });
+});
+
 chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
   if (!msg || !msg.type) return undefined;
 
@@ -108,67 +201,15 @@ chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
   (async function () {
     var requestId = msg.requestId || null;
     try {
-      var stored = await chrome.storage.local.get("settings");
-      var settings = stored.settings || {};
-      var req = ReziCore.buildChatRequest(settings, msg.messages || [], {
-        temperature: msg.temperature,
-        maxTokens: msg.maxTokens,
-        stream: true
+      var res = await runChatRequest(msg, function (delta) {
+        if (requestId) {
+          chrome.runtime.sendMessage(
+            { type: "LLM_PROGRESS", requestId: requestId, delta: delta },
+            function () { void chrome.runtime.lastError; }
+          );
+        }
       });
-      var resp = await fetch(req.url, req.init);
-      if (!resp.ok) {
-        var raw = await resp.text();
-        var errJson = null;
-        try { errJson = JSON.parse(raw); } catch (e) { /* non-JSON error body */ }
-        var detail =
-          (errJson && errJson.error && (errJson.error.message || errJson.error)) ||
-          (errJson && errJson.message) ||
-          raw.slice(0, 300) ||
-          resp.statusText;
-        throw new Error("Provider HTTP " + resp.status + ": " + detail);
-      }
-
-      var text = "";
-      var model;
-      var contentType = resp.headers.get("content-type") || "";
-      if (resp.body && contentType.indexOf("text/event-stream") >= 0) {
-        var reader = resp.body.getReader();
-        var decoder = new TextDecoder();
-        var buffer = "";
-        var doneStreaming = false;
-        function handleLine(line) {
-          var parsed = ReziCore.deltaFromSseLine(line);
-          if (!parsed) return;
-          if (parsed.done) doneStreaming = true;
-          if (parsed.content) {
-            text += parsed.content;
-            if (requestId) {
-              chrome.runtime.sendMessage(
-                { type: "LLM_PROGRESS", requestId: requestId, delta: parsed.content },
-                function () { void chrome.runtime.lastError; }
-              );
-            }
-          }
-        }
-        for (;;) {
-          var read = await reader.read();
-          if (read.done) break;
-          buffer += decoder.decode(read.value, { stream: true });
-          var lines = buffer.split("\n");
-          buffer = lines.pop() || "";
-          for (var i = 0; i < lines.length; i++) handleLine(lines[i]);
-          if (doneStreaming) { try { await reader.cancel(); } catch (e) { /* already finished */ } break; }
-        }
-        buffer += decoder.decode();
-        if (buffer.trim()) handleLine(buffer);
-      } else {
-        // Provider ignored stream:true and returned a normal JSON completion.
-        var json = await resp.json();
-        model = json && json.model;
-        text = ReziCore.extractChatText(json);
-      }
-      if (!text.trim()) throw new Error("Provider returned an empty reply. Try another model.");
-      sendResponse({ ok: true, text: text, model: model });
+      sendResponse(res);
     } catch (err) {
       sendResponse({ ok: false, error: err && err.message ? err.message : String(err) });
     }

@@ -177,6 +177,22 @@
         </label>
         <button id="extractProfileBtn" class="btn-secondary" type="button">Extract profile from resume</button>
         <p class="hint">Asks your provider to pull name, contact links, location, and similar fields out of the resume text above and fill the profile fields. Review everything after — fields not stated in your resume are left unchanged.</p>
+        <details id="savedAnswersDetails" class="details-box">
+          <summary>Saved screening answers <span id="savedAnswersCount" class="badge">0</span></summary>
+          <p class="hint">Answers learned from previous forms and reused by Fill. Edit or delete any entry below.</p>
+          <label for="savedAnswersFilter">Filter saved answers
+            <input id="savedAnswersFilter" name="savedAnswersFilter" type="search" autocomplete="off" placeholder="Search questions or answers…" />
+          </label>
+          <div id="savedAnswersList"></div>
+          <div class="actions">
+            <button id="clearAnswersBtn" class="btn-secondary tracker-delete" type="button">Clear all saved answers</button>
+          </div>
+        </details>
+        <div class="actions profile-backup">
+          <button id="exportProfileBtn" class="btn-secondary" type="button">Export profile &amp; answers (.json)</button>
+          <button id="importProfileBtn" class="btn-secondary" type="button">Import backup (.json)</button>
+          <input id="importProfileFile" type="file" accept=".json,application/json" hidden />
+        </div>
       </section>
 
       <section role="tabpanel" id="panel-generate" class="panel" aria-labelledby="tab-generate" tabindex="0" hidden>

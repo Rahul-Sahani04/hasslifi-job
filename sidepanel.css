@@ -509,6 +509,49 @@ label.check input {
 .kw-chip.kw-present { background: var(--accent-subtle); border-color: var(--accent); color: var(--accent-text); }
 .kw-chip.kw-missing { border-style: dashed; }
 #boardResults .tracker-card { margin: 0; }
+.details-box {
+  margin: 14px 0 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+}
+.details-box summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+  cursor: pointer;
+  list-style: none;
+}
+.details-box summary::-webkit-details-marker { display: none; }
+.details-box[open] summary { margin-bottom: 10px; }
+.details-box .badge {
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--accent-text);
+  background: var(--accent-subtle);
+  border-radius: 999px;
+  padding: 2px 8px;
+}
+.saved-answer-row {
+  border-top: 1px solid var(--line);
+  padding: 10px 0;
+}
+.saved-answer-row:first-child { border-top: 0; }
+.saved-answer-key {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-muted);
+  margin: 0 0 6px;
+  overflow-wrap: anywhere;
+}
+.saved-answer-row .input-with-action { margin-top: 0; }
+.profile-backup { margin-top: 10px; }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {

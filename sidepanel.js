@@ -358,6 +358,38 @@ if (chrome.runtime && chrome.runtime.onMessage) {
 
 function llm(messages, options) {
   options = options || {};
+  if (chrome.runtime && chrome.runtime.connect) {
+    return new Promise(function (resolve, reject) {
+      var settled = false;
+      var port = chrome.runtime.connect({ name: "llm-chat" });
+      port.onMessage.addListener(function (msg) {
+        if (!msg) return;
+        if (msg.type === "delta" && options.onDelta) {
+          try { options.onDelta(msg.delta || ""); } catch (e) { /* keep streaming */ }
+        } else if (msg.type === "done") {
+          settled = true;
+          try { port.disconnect(); } catch (e) { /* ignore */ }
+          resolve(msg.text);
+        } else if (msg.type === "error") {
+          settled = true;
+          try { port.disconnect(); } catch (e) { /* ignore */ }
+          reject(new Error(msg.error || "Provider call failed."));
+        }
+      });
+      port.onDisconnect.addListener(function () {
+        if (settled) return;
+        settled = true;
+        var errMsg = chrome.runtime.lastError ? chrome.runtime.lastError.message : "Connection to background script closed.";
+        reject(new Error(errMsg));
+      });
+      port.postMessage({
+        type: "LLM_CHAT",
+        messages: messages,
+        temperature: options.temperature,
+        maxTokens: options.maxTokens
+      });
+    });
+  }
   var requestId = "req_" + Date.now() + "_" + Math.random().toString(36).slice(2, 8);
   if (options.onDelta) progressCallbacks[requestId] = options.onDelta;
   return new Promise(function (resolve, reject) {
@@ -574,7 +606,8 @@ function readSearchInput() {
 }
 
 function quotedKeywords(keywords) {
-  return keywords.indexOf('"') >= 0 ? keywords : '"' + keywords + '"';
+  if (/["]|(\bOR\b|\bsite:|\s-\S)/i.test(keywords)) return keywords;
+  return '"' + keywords + '"';
 }
 
 function googleQueryFor(sites, keywords, location) {
@@ -614,10 +647,13 @@ function directSearchUrl(site, keywords, location, recency) {
       return url;
     case "glassdoor":
       url = "https://www.glassdoor.com/Job/jobs.htm?sc.keyword=" + k + "&sortBy=date";
+      if (location) url += "&locKeyword=" + encodeURIComponent(location);
       if (recency !== "any") url += "&fromAge=" + (recency === "day" ? 1 : recency === "3days" ? 3 : recency === "week" ? 7 : 30);
       return url;
     case "wellfound":
-      return "https://wellfound.com/jobs?search=" + k;
+      url = "https://wellfound.com/jobs?search=" + k;
+      if (location) url += "&location=" + encodeURIComponent(location);
+      return url;
     default:
       return null;
   }
@@ -794,6 +830,7 @@ $("copyQueryBtn").addEventListener("click", function () {
 // Live company boards: public Greenhouse/Lever/Ashby APIs. "Auto" tries each
 // board type per slug until one returns that provider's JSON shape.
 var currentBoardJobs = [];
+var boardTypeCache = {};
 
 function boardJobIsSaved(job) {
   var u = Core.normalizeJobUrl(job.url).toLowerCase();
@@ -886,10 +923,18 @@ $("fetchBoardsBtn").addEventListener("click", function () {
   $("boardErrors").textContent = "";
   setStatus("Fetching live listings from " + tokens.length + " board(s)…");
   var attempts = tokens.map(function (token) {
-    var types = type === "auto" ? ["greenhouse", "lever", "ashby"] : [type];
+    var cached = boardTypeCache[token];
+    var types = type === "auto"
+      ? (cached ? [cached].concat(["greenhouse", "lever", "ashby"].filter(function (x) { return x !== cached; })) : ["greenhouse", "lever", "ashby"])
+      : [type];
     var chain = Promise.reject(new Error("no board found"));
     types.forEach(function (t) {
-      chain = chain.catch(function () { return fetchBoardJobs(t, token); });
+      chain = chain.catch(function () {
+        return fetchBoardJobs(t, token).then(function (jobs) {
+          boardTypeCache[token] = t;
+          return jobs;
+        });
+      });
     });
     return chain.then(function (jobs) {
       return { token: token, jobs: jobs, error: null };
@@ -1915,6 +1960,149 @@ $("extractProfileBtn").addEventListener("click", function () {
     .finally(function () { setBusy(false); });
 });
 
+function renderSavedAnswers(answersMap) {
+  var list = $("savedAnswersList");
+  var countEl = $("savedAnswersCount");
+  if (!list || !countEl) return;
+  var answers = answersMap || {};
+  var keys = Object.keys(answers).sort();
+  countEl.textContent = String(keys.length);
+  var filterEl = $("savedAnswersFilter");
+  var q = filterEl ? filterEl.value.trim().toLowerCase() : "";
+  var shown = q
+    ? keys.filter(function (k) {
+        return k.toLowerCase().indexOf(q) >= 0 || String(answers[k] || "").toLowerCase().indexOf(q) >= 0;
+      })
+    : keys;
+  list.replaceChildren();
+  if (!shown.length) {
+    list.appendChild(panelEl("p", "hint", keys.length ? "No saved answers match that filter." : "No saved screening answers yet."));
+    return;
+  }
+  shown.slice(0, 100).forEach(function (k) {
+    var row = panelEl("div", "saved-answer-row");
+    row.appendChild(panelEl("p", "saved-answer-key", k));
+    var wrap = panelEl("div", "input-with-action");
+    var inp = document.createElement("input");
+    inp.type = "text";
+    inp.value = String(answers[k] == null ? "" : answers[k]);
+    inp.setAttribute("aria-label", "Saved answer for " + k);
+    inp.addEventListener("change", function () {
+      chrome.storage.local.get("answers").then(function (stored) {
+        var next = Object.assign({}, stored.answers || {});
+        var v = inp.value.trim();
+        if (v) next[k] = v;
+        else delete next[k];
+        saveSoon({ answers: next });
+        renderSavedAnswers(next);
+        setStatus(v ? "Updated saved answer." : "Removed empty saved answer.", "ok");
+      });
+    });
+    var delBtn = panelEl("button", "btn-secondary btn-compact tracker-delete", "Delete");
+    delBtn.type = "button";
+    delBtn.setAttribute("aria-label", "Delete saved answer for " + k);
+    delBtn.addEventListener("click", function () {
+      chrome.storage.local.get("answers").then(function (stored) {
+        var next = Object.assign({}, stored.answers || {});
+        delete next[k];
+        saveSoon({ answers: next });
+        renderSavedAnswers(next);
+        setStatus("Deleted saved answer.", "ok");
+      });
+    });
+    wrap.appendChild(inp);
+    wrap.appendChild(delBtn);
+    row.appendChild(wrap);
+    list.appendChild(row);
+  });
+}
+
+function refreshSavedAnswers() {
+  if (typeof chrome !== "undefined" && chrome.storage && chrome.storage.local) {
+    chrome.storage.local.get("answers").then(function (stored) {
+      renderSavedAnswers((stored && stored.answers) || {});
+    });
+  }
+}
+
+if ($("savedAnswersFilter")) {
+  $("savedAnswersFilter").addEventListener("input", refreshSavedAnswers);
+}
+if ($("clearAnswersBtn")) {
+  var clearArmed = false;
+  $("clearAnswersBtn").addEventListener("click", function () {
+    if (!clearArmed) {
+      clearArmed = true;
+      this.textContent = "Click again to confirm clear all";
+      var btn = this;
+      setTimeout(function () {
+        clearArmed = false;
+        btn.textContent = "Clear all saved answers";
+      }, 4000);
+      return;
+    }
+    clearArmed = false;
+    this.textContent = "Clear all saved answers";
+    saveSoon({ answers: {} });
+    renderSavedAnswers({});
+    setStatus("Cleared all saved screening answers.", "ok");
+  });
+}
+if ($("exportProfileBtn")) {
+  $("exportProfileBtn").addEventListener("click", function () {
+    chrome.storage.local.get("answers").then(function (stored) {
+      var payload = {
+        exportedAt: new Date().toISOString(),
+        profile: gatherProfile(),
+        resumeText: $("resumeArea").value,
+        answers: (stored && stored.answers) || {}
+      };
+      var blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json;charset=utf-8" });
+      var a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = "rezifi-profile-backup.json";
+      a.click();
+      setTimeout(function () { URL.revokeObjectURL(a.href); }, 2000);
+      setStatus("Exported profile, resume, and saved answers to rezifi-profile-backup.json.", "ok");
+    });
+  });
+}
+if ($("importProfileBtn") && $("importProfileFile")) {
+  $("importProfileBtn").addEventListener("click", function () { $("importProfileFile").click(); });
+  $("importProfileFile").addEventListener("change", function () {
+    var file = this.files && this.files[0];
+    this.value = "";
+    if (!file) return;
+    file.text().then(function (raw) {
+      var data = JSON.parse(raw);
+      if (!data || typeof data !== "object") throw new Error("Invalid backup file.");
+      if (data.profile && typeof data.profile === "object") {
+        var normProf = Core.normalizeProfile(data.profile);
+        PROFILE_FIELDS.forEach(function (k) {
+          var el = $("p_" + k);
+          if (el && normProf[k] != null) el.value = normProf[k];
+        });
+        saveProfile();
+      }
+      if (typeof data.resumeText === "string") {
+        $("resumeArea").value = data.resumeText.slice(0, 60000);
+        saveResume();
+      }
+      if (data.answers && typeof data.answers === "object") {
+        var cleanAns = {};
+        Object.keys(data.answers).forEach(function (k) {
+          if (typeof data.answers[k] === "string" && data.answers[k].trim()) cleanAns[k] = data.answers[k];
+        });
+        saveSoon({ answers: cleanAns });
+        renderSavedAnswers(cleanAns);
+      }
+      setStatus("Imported backup from " + file.name + ".", "ok");
+    }).catch(function () {
+      setStatus("Could not import backup — check that it is a valid Rezifi JSON file.", "error");
+    });
+  });
+}
+
 ["apiKeyInput", "modelInput", "customBaseInput"].forEach(function (id) {
   $(id).addEventListener("input", function () { renderProviderOptions(); saveSettings(); });
   $(id).addEventListener("change", function () { renderProviderOptions(); saveSettings(); });
@@ -1951,7 +2139,9 @@ $("resumeArea").addEventListener("input", saveResume);
 
 if (chrome.storage && chrome.storage.onChanged) {
   chrome.storage.onChanged.addListener(function (changes, area) {
-    if (area !== "local" || !changes.capturedJob) return;
+    if (area !== "local") return;
+    if (changes.answers) renderSavedAnswers(changes.answers.newValue || {});
+    if (!changes.capturedJob) return;
     var incoming = changes.capturedJob.newValue;
     var currentUrl = $("jobUrlInput").value;
     if (incoming && incoming.url && incoming.url !== currentUrl && incoming.description) {
@@ -2019,6 +2209,7 @@ if (chrome.storage && chrome.storage.local) {
     activeJobId = String(stored.activeJobId || "");
     updateActiveJobBar();
     renderTracker();
+    refreshSavedAnswers();
     refreshJob(true);
   });
 } else {
