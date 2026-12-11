@@ -33,13 +33,14 @@
       }
     }
   },
-  "permissions": ["sidePanel", "storage", "scripting", "activeTab"],
+  "permissions": ["sidePanel", "storage", "scripting", "activeTab", "webNavigation"],
   "host_permissions": ["*://*/*"],
   "content_scripts": [
     {
       "js": ["lib/core.js", "content.js"],
       "matches": ["http://*/*", "https://*/*"],
-      "run_at": "document_idle"
+      "run_at": "document_idle",
+      "all_frames": true
     }
   ],
   "content_security_policy": {

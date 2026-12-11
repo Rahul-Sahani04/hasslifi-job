@@ -478,9 +478,14 @@
         // Legacy per-option answers stored as "Yes" for this very option.
         (el.type === "checkbox" && fromOption && isYesAns);
       if (matches) {
-        el.checked = true;
+        if (!el.checked) {
+          // A real click fires the click/input/change sequence frameworks
+          // listen for; setting .checked alone is ignored by some of them.
+          try { el.click(); } catch (e) { el.checked = true; }
+          if (!el.checked) el.checked = true;
+        }
         el.dispatchEvent(new Event("change", { bubbles: true }));
-        return { label: displayLabel, filled: true };
+        return { label: displayLabel, filled: true, value: answer };
       }
       // The group answer matched a sibling option, so this option was
       // deliberately not selected -- not a field the user must do by hand.
@@ -514,7 +519,7 @@
           el.value = opt.value;
           el.dispatchEvent(new Event("input", { bubbles: true }));
           el.dispatchEvent(new Event("change", { bubbles: true }));
-          return { label: displayLabel, filled: true };
+          return { label: displayLabel, filled: true, value: selAnswer };
         }
       }
       return { label: displayLabel, skipped: "no-matching-option" };
@@ -529,7 +534,7 @@
       (Core.matchField ? cleanAnswer(Core.matchField(displayLabel, profile, answers)) : null);
     if (!value) return { label: displayLabel, skipped: "no-answer" };
     setValue(el, value);
-    return { label: displayLabel, filled: true };
+    return { label: displayLabel, filled: true, value: value };
   }
 
   function fillForm(profile, answers) {
@@ -544,6 +549,276 @@
     });
     // Deliberately no button clicks: the user reviews and presses Next/Submit.
     return { filled: filled, skipped: skipped };
+  }
+
+  // ---- Fill session -----------------------------------------------------------
+  // A long-lived, per-frame fill session (the panel orchestrates): fields are
+  // filled one at a time with scroll/focus, read-back verification and one
+  // retry; new fields appearing mid-session are reported to the panel and
+  // filled as answers stream in (FILL_MORE) until the panel ends the session.
+  // The one-shot FILL_FORM above stays for the manual panel flows.
+  function delay(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+
+  var lastKeyAt = 0;
+  document.addEventListener("keydown", function (e) { if (e.isTrusted) lastKeyAt = Date.now(); }, true);
+  document.addEventListener("pointerdown", function (e) { if (e.isTrusted) lastKeyAt = Date.now(); }, true);
+
+  function sendPanelMsg(obj) {
+    try { chrome.runtime.sendMessage(obj, function () { void chrome.runtime.lastError; }); } catch (e) { /* panel closed */ }
+  }
+
+  function snapshotOf(el) {
+    var snap = { value: "", checked: false, ariaChecked: null, text: "", selectedText: "" };
+    try { snap.value = el.value != null ? String(el.value) : ""; } catch (e) { snap.value = ""; }
+    try {
+      var role0 = el.getAttribute ? (el.getAttribute("role") || "") : "";
+      var isChoiceEl = el.type === "checkbox" || el.type === "radio" || role0 === "checkbox" || role0 === "radio" || role0 === "switch";
+      snap.checked = isChoiceEl ? el.checked === true : undefined;
+    } catch (e) { snap.checked = undefined; }
+    try { snap.ariaChecked = el.getAttribute ? el.getAttribute("aria-checked") : null; } catch (e) { snap.ariaChecked = null; }
+    try {
+      if (el.tagName === "SELECT") {
+        var opt = el.options && el.selectedIndex >= 0 ? el.options[el.selectedIndex] : null;
+        snap.selectedText = opt ? collapseWs(opt.text || "") : "";
+        snap.text = snap.selectedText;
+      } else if (el.type === "checkbox" || el.type === "radio") {
+        snap.text = collapseWs(labelFor(el));
+      } else {
+        snap.text = snap.value;
+      }
+    } catch (e) { /* leaving defaults */ }
+    return snap;
+  }
+
+  function prepareField(el) {
+    try { el.scrollIntoView({ block: "center", behavior: "auto" }); } catch (e) { /* already in view */ }
+    if (!(el.type === "checkbox" || el.type === "radio")) {
+      try { el.focus({ preventScroll: true }); } catch (e) { try { el.focus(); } catch (e2) { /* unfocusable */ } }
+    }
+  }
+
+  async function fillFieldAsync(el, profile, answers, idx) {
+    prepareField(el);
+    await delay(60);
+    var r = fillOne(el, profile, answers, idx);
+    if (!r.filled) return r;
+    // Read back: did the value actually stick? Frameworks sometimes revert a
+    // set their state never saw. One retry with a different strategy.
+    for (var attempt = 0; attempt < 4; attempt++) {
+      await delay(110);
+      if (Core.snapshotMatchesAnswer && Core.snapshotMatchesAnswer(r.value, snapshotOf(el))) return r;
+    }
+    try {
+      if (el.tagName === "SELECT") {
+        r = fillOne(el, profile, answers, idx);
+      } else if (el.type === "checkbox" || el.type === "radio") {
+        if (!el.checked) { try { el.click(); } catch (e2) { el.checked = true; } }
+        if (!el.checked) el.checked = true;
+        el.dispatchEvent(new Event("change", { bubbles: true }));
+      } else {
+        try { el.focus({ preventScroll: true }); } catch (e3) { /* noop */ }
+        var inserted = false;
+        try { inserted = !!document.execCommand && document.execCommand("insertText", false, r.value == null ? "" : String(r.value)); } catch (e4) { inserted = false; }
+        if (!inserted) setValue(el, r.value);
+        el.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "a" }));
+        el.dispatchEvent(new KeyboardEvent("keyup", { bubbles: true, key: "a" }));
+      }
+    } catch (e5) { /* fall through to re-verify */ }
+    if (Core.snapshotMatchesAnswer && Core.snapshotMatchesAnswer(r.value, snapshotOf(el))) return r;
+    await delay(150);
+    if (Core.snapshotMatchesAnswer && Core.snapshotMatchesAnswer(r.value, snapshotOf(el))) return r;
+    return { label: r.label, skipped: "verify-failed", value: r.value };
+  }
+
+  var RETRYABLE = { "no-answer": true, "no-matching-option": true, "verify-failed": true };
+  var fillSession = null;
+  var hudEl = null;
+
+  function showHud(text) {
+    try {
+      if (!hudEl || !hudEl.isConnected) {
+        hudEl = document.createElement("div");
+        hudEl.id = "__reziRebuiltHud";
+        hudEl.style.cssText = "position:fixed;left:50%;bottom:18px;transform:translateX(-50%);z-index:2147483647;background:#1f4fd6;color:#fff;font:600 13px/1.3 system-ui,sans-serif;padding:9px 14px;border-radius:999px;box-shadow:0 8px 24px rgba(0,0,0,.35);display:flex;gap:10px;align-items:center;max-width:92vw";
+        var stop = document.createElement("button");
+        stop.type = "button";
+        stop.textContent = "Stop";
+        stop.style.cssText = "background:#fff;color:#1f4fd6;border:0;border-radius:999px;padding:4px 10px;font:700 12px system-ui,sans-serif;cursor:pointer";
+        stop.addEventListener("click", function () { cancelFillSession("stopped"); });
+        hudEl.appendChild(stop);
+        document.documentElement.appendChild(hudEl);
+      }
+      var span = hudEl.querySelector("span");
+      if (!span) { span = document.createElement("span"); hudEl.insertBefore(span, hudEl.firstChild); }
+      span.textContent = text;
+    } catch (e) { /* HUD is progressive enhancement only */ }
+  }
+
+  function hideHud() {
+    try { if (hudEl && hudEl.parentNode) hudEl.parentNode.removeChild(hudEl); } catch (e) { /* noop */ }
+    hudEl = null;
+  }
+
+  function scanFieldEls() {
+    var all = document.querySelectorAll("input, select, textarea");
+    var out = [];
+    all.forEach(function (el, idx) {
+      if (!visible(el)) return;
+      out.push({ el: el, idx: idx, key: groupKeyFor(el, idx, groupLabelFor(el)) });
+    });
+    return out;
+  }
+
+  function sessionProgress(sess) {
+    var msg = {
+      type: "REZI_FILL_PROGRESS", sessionId: sess.id,
+      processed: sess.processed, total: sess.total,
+      filled: sess.filled.length, skipped: sess.skipped.length,
+      current: sess.currentLabel || ""
+    };
+    sendPanelMsg(msg);
+    showHud("Filling… " + sess.processed + "/" + (sess.total || 0) +
+      (sess.currentLabel ? " — " + sess.currentLabel : ""));
+  }
+
+  function wakeSession(sess) {
+    if (sess && sess.wake) { var w = sess.wake; sess.wake = null; w(); }
+  }
+
+  async function waitPersonIdle(sess) {
+    // Pause while the user is actively typing/clicking elsewhere on the page,
+    // so the session never fights them for a field (bounded, then proceed).
+    for (var i = 0; i < 16 && !sess.cancelled; i++) {
+      if (Date.now() - lastKeyAt >= 1200) return;
+      await delay(150);
+    }
+  }
+
+  function enqueueEl(sess, item) {
+    for (var i = 0; i < sess.queue.length; i++) if (sess.queue[i].el === item.el) return;
+    sess.queue.push(item);
+    if (sess.queue.length + sess.processed > sess.total) sess.total = sess.queue.length + sess.processed;
+  }
+
+  async function processItem(sess, item) {
+    if (sess.filledKeys[item.key] && item.el.type !== "checkbox" && item.el.type !== "radio") return;
+    await waitPersonIdle(sess);
+    if (sess.cancelled) return;
+    sess.currentLabel = item.key;
+    var r;
+    try {
+      r = await fillFieldAsync(item.el, sess.profile, sess.answers, item.idx);
+    } catch (e) {
+      r = { label: item.key, skipped: "error" };
+    }
+    sess.processed++;
+    if (r.filled) {
+      sess.filledKeys[item.key] = true;
+      if (sess.retryKeys[item.key]) delete sess.retryKeys[item.key];
+      sess.filled.push(r.label || item.key);
+    } else if (RETRYABLE[r.skipped]) {
+      sess.retryKeys[item.key] = { label: r.label || item.key, reason: r.skipped };
+    } else {
+      sess.skipped.push({ label: r.label || item.key, reason: r.skipped || "skipped" });
+      if (sess.retryKeys[item.key]) delete sess.retryKeys[item.key];
+    }
+    sess.currentLabel = "";
+    sessionProgress(sess);
+  }
+
+  function scanForNew(sess, initial) {
+    var scanned = scanFieldEls();
+    var fresh = [];
+    scanned.forEach(function (item) {
+      if (!sess.knownKeys[item.key]) {
+        sess.knownKeys[item.key] = true;
+        fresh.push(item);
+      }
+    });
+    if (!fresh.length) return;
+    fresh.forEach(function (item) { enqueueEl(sess, item); });
+    if (!initial) {
+      var freshKeys = {};
+      fresh.forEach(function (item) { freshKeys[item.key] = true; });
+      var fields = collectFields().filter(function (f) { return freshKeys[f.groupKey]; });
+      sendPanelMsg({ type: "REZI_NEW_FIELDS", sessionId: sess.id, fields: fields });
+    }
+  }
+
+  async function runFillSession(sess) {
+    showHud("Filling… 0/" + sess.total);
+    var idleDeadline = Date.now() + 90000;
+    while (!sess.cancelled) {
+      if (sess.queue.length) {
+        var item = sess.queue.shift();
+        await processItem(sess, item);
+        continue;
+      }
+      if (sess.ending) break;
+      sendPanelMsg({ type: "REZI_FILL_IDLE", sessionId: sess.id, filled: sess.filled.length, skipped: sess.skipped.length });
+      if (Date.now() > idleDeadline) break;
+      await new Promise(function (resolve) {
+        sess.wake = resolve;
+        setTimeout(function () { if (sess.wake === resolve) { sess.wake = null; resolve(); } }, 45000);
+      });
+    }
+    if (sess.observer) { try { sess.observer.disconnect(); } catch (e) { /* noop */ } sess.observer = null; }
+    // One last scan on a clean end: catch fields that rendered just before END.
+    if (!sess.cancelled && sess.ending) {
+      scanForNew(sess, true);
+      while (sess.queue.length && !sess.cancelled) {
+        await processItem(sess, sess.queue.shift());
+      }
+    }
+    var skipped = sess.skipped.slice();
+    Object.keys(sess.retryKeys).forEach(function (k) {
+      skipped.push({ label: sess.retryKeys[k].label, reason: sess.retryKeys[k].reason });
+    });
+    var result = { filled: sess.filled, skipped: skipped };
+    sendPanelMsg({ type: "REZI_FILL_RESULT", sessionId: sess.id, result: result, cancelled: !!sess.cancelled });
+    hideHud();
+    if (fillSession === sess) fillSession = null;
+    return result;
+  }
+
+  function startFillSession(msg) {
+    if (fillSession) cancelFillSession("restarted");
+    var sess = {
+      id: String(msg.sessionId || ("fill_" + Date.now())),
+      profile: msg.profile || {},
+      answers: msg.answers || {},
+      cancelled: false, ending: false,
+      filled: [], skipped: [], queue: [],
+      filledKeys: {}, retryKeys: {}, knownKeys: {},
+      processed: 0, total: 0, currentLabel: "", wake: null, observer: null
+    };
+    fillSession = sess;
+    var scanned = scanFieldEls();
+    scanned.forEach(function (item) {
+      sess.knownKeys[item.key] = true;
+      sess.queue.push(item);
+    });
+    sess.total = sess.queue.length;
+    try {
+      sess.observer = new MutationObserver(function () {
+        if (sess !== fillSession) return;
+        clearTimeout(sess._obsTimer);
+        sess._obsTimer = setTimeout(function () {
+          if (sess === fillSession && !sess.cancelled) { scanForNew(sess, false); wakeSession(sess); }
+        }, 350);
+      });
+      if (document.body) sess.observer.observe(document.body, { childList: true, subtree: true });
+    } catch (e) { sess.observer = null; }
+    sess.done = runFillSession(sess);
+    return sess;
+  }
+
+  function cancelFillSession(reason) {
+    var sess = fillSession;
+    if (!sess) return;
+    sess.cancelled = true;
+    sess.ending = true;
+    wakeSession(sess);
   }
 
   var bootTimer = setTimeout(function () {
@@ -570,6 +845,49 @@
     if (msg.type === "FOCUS_FIELD") {
       try { sendResponse({ ok: true, found: focusField(String(msg.groupKey || "")) }); }
       catch (err) { sendResponse({ ok: false, error: err && err.message ? err.message : String(err) }); }
+      return undefined;
+    }
+    if (msg.type === "REZI_PING") { sendResponse({ type: "REZI_PONG", url: location.href }); return undefined; }
+    if (msg.type === "START_FILL_SESSION") {
+      var started = startFillSession(msg);
+      sendResponse({ ok: true, started: true, sessionId: started.id, total: started.total });
+      return undefined;
+    }
+    if (msg.type === "FILL_MORE") {
+      var sessMore = fillSession;
+      if (!sessMore || (msg.sessionId && String(msg.sessionId) !== sessMore.id)) {
+        sendResponse({ ok: false, error: "no active session" });
+        return undefined;
+      }
+      if (msg.profile) Object.assign(sessMore.profile, msg.profile);
+      if (msg.answers) Object.assign(sessMore.answers, msg.answers);
+      var wantKeys = null;
+      if (Array.isArray(msg.keys)) { wantKeys = {}; msg.keys.forEach(function (k) { wantKeys[k] = true; }); }
+      var enqueued = 0;
+      scanFieldEls().forEach(function (item) {
+        if (sessMore.filledKeys[item.key]) return;
+        var isNew = !sessMore.knownKeys[item.key];
+        if (isNew || sessMore.retryKeys[item.key] || (wantKeys && wantKeys[item.key])) {
+          sessMore.knownKeys[item.key] = true;
+          enqueueEl(sessMore, item);
+          enqueued++;
+        }
+      });
+      wakeSession(sessMore);
+      sendResponse({ ok: true, enqueued: enqueued });
+      return undefined;
+    }
+    if (msg.type === "FILL_END") {
+      if (fillSession && (!msg.sessionId || String(msg.sessionId) === fillSession.id)) {
+        fillSession.ending = true;
+        wakeSession(fillSession);
+      }
+      sendResponse({ ok: true });
+      return undefined;
+    }
+    if (msg.type === "CANCEL_FILL_SESSION") {
+      if (fillSession && (!msg.sessionId || String(msg.sessionId) === fillSession.id)) cancelFillSession("panel");
+      sendResponse({ ok: true });
       return undefined;
     }
     if (msg.type === "FILL_FORM") {

@@ -429,4 +429,17 @@ assert.strictEqual(Core.filterBoardJobs(mixed, "react", "").length, 2);
 assert.strictEqual(Core.filterBoardJobs(mixed, "react", "india").length, 1);
 assert.strictEqual(Core.filterBoardJobs(mixed, "react", "remote").length, 1);
 
+// Read-back snapshots: a fill only counts as landed when the field's own
+// value/checked state matches the wanted answer after setting it.
+assert.strictEqual(Core.snapshotMatchesAnswer("ada@example.com", { value: "ada@example.com" }), true);
+assert.strictEqual(Core.snapshotMatchesAnswer("ada@example.com", { value: "" }), false);
+assert.strictEqual(Core.snapshotMatchesAnswer("United States", { value: "US", selectedText: "United States" }), true);
+assert.strictEqual(Core.snapshotMatchesAnswer("Yes", { checked: true, text: "Yes" }), true);
+assert.strictEqual(Core.snapshotMatchesAnswer("No", { checked: true, text: "Yes" }), false);
+assert.strictEqual(Core.snapshotMatchesAnswer("Construction", { checked: true, text: "Construction" }), true);
+assert.strictEqual(Core.snapshotMatchesAnswer("IT/Tech", { ariaChecked: "true", text: "IT/Tech" }), true);
+assert.strictEqual(Core.snapshotMatchesAnswer("IT/Tech", { ariaChecked: "false", text: "IT/Tech" }), false);
+assert.strictEqual(Core.snapshotMatchesAnswer("", { value: "x" }), false);
+assert.strictEqual(Core.snapshotMatchesAnswer("x", null), false);
+
 console.log("core.test.js: all passed");

@@ -294,11 +294,20 @@ function renderProviderOptions() {
 }
 
 var progressCallbacks = {};
+// Active fill-session routing (set while a session runs; see runFillFlow).
+var fillRunHandlers = null;
 if (chrome.runtime && chrome.runtime.onMessage) {
-  chrome.runtime.onMessage.addListener(function (msg) {
+  chrome.runtime.onMessage.addListener(function (msg, sender) {
     if (msg && msg.type === "LLM_PROGRESS" && msg.requestId && progressCallbacks[msg.requestId]) {
       try { progressCallbacks[msg.requestId](msg.delta || ""); } catch (e) { /* keep streaming */ }
     }
+    if (!msg || !fillRunHandlers) return;
+    var senderFrameId = sender && typeof sender.frameId === "number" ? sender.frameId : null;
+    try {
+      if (msg.type === "REZI_FILL_PROGRESS" && fillRunHandlers.onProgress) fillRunHandlers.onProgress(msg, senderFrameId);
+      else if (msg.type === "REZI_NEW_FIELDS" && fillRunHandlers.onNewFields) fillRunHandlers.onNewFields(msg, senderFrameId);
+      else if (msg.type === "REZI_FILL_RESULT" && fillRunHandlers.onResult) fillRunHandlers.onResult(msg, senderFrameId);
+    } catch (e) { /* a bad progress message must not kill the session */ }
   });
 }
 
@@ -333,10 +342,47 @@ function activeTab() {
   });
 }
 
-function tabMessage(msg) {
+function tabMessage(msg, frameId) {
   return activeTab().then(function (tab) {
+    if (typeof frameId === "number") return chrome.tabs.sendMessage(tab.id, msg, { frameId: frameId });
     return chrome.tabs.sendMessage(tab.id, msg);
   });
+}
+
+function frameMessage(tab, frameId, msg) {
+  return chrome.tabs.sendMessage(tab.id, msg, { frameId: frameId });
+}
+
+// Ask the background worker to ping/inject the content script in every frame
+// of the tab (embedded ATS forms live in subframes; tabs opened before the
+// extension loaded have no script at all). Falls back to frame 0.
+function ensureTabFrames(tab) {
+  return chrome.runtime.sendMessage({ type: "ENSURE_CONTENT", tabId: tab.id })
+    .then(function (resp) { return resp && resp.frames && resp.frames.length ? resp.frames : [0]; })
+    .catch(function () { return [0]; });
+}
+
+// Read form fields from every ready frame; each field is tagged with the
+// frameId that owns it so fills can be routed back to the right frame.
+function scrapeAllFrames(tab, frameIds) {
+  return Promise.all((frameIds || []).map(function (frameId) {
+    return frameMessage(tab, frameId, { type: "GET_FORM_FIELDS" })
+      .catch(function () { return null; })
+      .then(function (resp) {
+        return { frameId: frameId, fields: resp && resp.ok && resp.fields ? resp.fields : [] };
+      });
+  }));
+}
+
+function harvestAllFrames(tab, frameIds) {
+  var merged = {};
+  return Promise.all((frameIds || []).map(function (frameId) {
+    return frameMessage(tab, frameId, { type: "GET_FIELD_VALUES" })
+      .catch(function () { return null; })
+      .then(function (resp) {
+        if (resp && resp.ok && resp.values) Object.assign(merged, resp.values);
+      });
+  })).then(function () { return merged; });
 }
 
 function fillJobFields(job) {
@@ -1364,65 +1410,249 @@ $("answersBtn").addEventListener("click", function () {
     .finally(function () { setBusy(false); });
 });
 
+// Session flow for one page (all frames):
+//  1. Assure + scrape every frame; remember anything already filled on-page.
+//  2. Start a fill session per frame with profile/saved answers -- covered
+//     fields fill immediately, on the page, with progress.
+//  3. Ask the provider only for uncovered fields, in parallel; answers
+//     stream back into the running session via FILL_MORE.
+//  4. Fields that appear mid-session (REZI_NEW_FIELDS) join the same flow.
+//  5. When the page is quiet and no AI call is pending, end the sessions,
+//     merge their results, and ask the user about whatever remains.
+function runFillFlow() {
+  var noteParts = [];
+  var answers = {};
+  var tab = null;
+  var frameIdsWithFields = [];
+  var sessionId = "fill_" + Date.now() + "_" + Math.random().toString(36).slice(2, 8);
+  var lastNewAt = Date.now();
+  var pendingNewUnits = [];
+  var newUnitsTimer = null;
+  var llmPending = 0;
+  var sessionDone = false;
+  var frameResults = {};
+  var resultResolvers = {};
+
+  function sendFillMore() {
+    if (!tab || !frameIdsWithFields.length) return;
+    var payload = { type: "FILL_MORE", sessionId: sessionId, profile: gatherProfile(), answers: answers };
+    frameIdsWithFields.forEach(function (fid) {
+      frameMessage(tab, fid, payload).catch(function () { return null; });
+    });
+  }
+
+  function flushPendingNewUnits() {
+    newUnitsTimer = null;
+    if (!pendingNewUnits.length || sessionDone) return;
+    var units = pendingNewUnits;
+    pendingNewUnits = [];
+    try { requireApiKey(); } catch (e) { return; }
+    llmPending++;
+    setStatus("Asking your provider about " + units.length + " newly appeared field(s)…");
+    generateAnswers(units)
+      .then(function (map) {
+        if (Object.keys(map).length) {
+          var learned = learnAnswers(answers, map, lastUnits);
+          answers = learned.answers;
+          saveSoon({ answers: answers });
+          noteParts.push("AI answered " + Object.keys(map).length + " newly appeared field(s).");
+          sendFillMore();
+        }
+      })
+      .catch(function () { /* unanswered below */ })
+      .then(function () { llmPending--; lastNewAt = Date.now(); });
+  }
+
+  function onNewFields(msg, senderFrameId) {
+    lastNewAt = Date.now();
+    var fields = (msg.fields || []).map(function (f) {
+      return Object.assign({}, f, { frameId: senderFrameId != null ? senderFrameId : (frameIdsWithFields[0] || 0) });
+    });
+    var units = buildQuestionUnits(fields);
+    var known = {};
+    lastUnits.forEach(function (u) { known[u.id] = true; });
+    units.forEach(function (u) { if (!known[u.id]) { lastUnits.push(u); known[u.id] = true; } });
+    var profile = gatherProfile();
+    var queued = {};
+    pendingNewUnits.forEach(function (u) { queued[u.id] = true; });
+    units.forEach(function (u) {
+      if (!unitCovered(u, answers, profile) && !queued[u.id]) pendingNewUnits.push(u);
+    });
+    if (pendingNewUnits.length) {
+      if (newUnitsTimer) clearTimeout(newUnitsTimer);
+      newUnitsTimer = setTimeout(flushPendingNewUnits, 900);
+    }
+  }
+
+  function onResult(msg, senderFrameId) {
+    var fid = senderFrameId;
+    if (fid == null || frameIdsWithFields.indexOf(fid) < 0 || frameResults[fid]) {
+      fid = null;
+      for (var i = 0; i < frameIdsWithFields.length; i++) {
+        if (!frameResults[frameIdsWithFields[i]]) { fid = frameIdsWithFields[i]; break; }
+      }
+      if (fid == null) return;
+    }
+    frameResults[fid] = msg.result || { filled: [], skipped: [] };
+    if (resultResolvers[fid]) { var r = resultResolvers[fid]; delete resultResolvers[fid]; r(frameResults[fid]); }
+  }
+
+  function waitFrameResult(fid, timeoutMs) {
+    if (frameResults[fid]) return Promise.resolve(frameResults[fid]);
+    return new Promise(function (resolve) {
+      resultResolvers[fid] = resolve;
+      setTimeout(function () {
+        if (resultResolvers[fid]) { delete resultResolvers[fid]; resolve(frameResults[fid] || { filled: [], skipped: [] }); }
+      }, timeoutMs);
+    });
+  }
+
+  function waitQuiet() {
+    return new Promise(function (resolve) {
+      var deadline = Date.now() + 150000;
+      (function poll() {
+        if (sessionDone) return resolve();
+        if (!llmPending && !pendingNewUnits.length && Date.now() - lastNewAt > 2500) return resolve();
+        if (Date.now() > deadline) return resolve();
+        setTimeout(poll, 400);
+      })();
+    });
+  }
+
+  function cleanup() {
+    sessionDone = true;
+    fillRunHandlers = null;
+    if (newUnitsTimer) clearTimeout(newUnitsTimer);
+  }
+
+  return chrome.storage.local.get("answers")
+    .then(function (stored) {
+      answers = stored.answers || {};
+      return activeTab();
+    })
+    .then(function (t) {
+      tab = t;
+      return ensureTabFrames(tab);
+    })
+    .then(function (frameIds) {
+      return scrapeAllFrames(tab, frameIds);
+    })
+    .then(function (scraped) {
+      var allFields = [];
+      scraped.forEach(function (s) {
+        if (s.fields && s.fields.length) frameIdsWithFields.push(s.frameId);
+        (s.fields || []).forEach(function (f) { allFields.push(Object.assign({}, f, { frameId: s.frameId })); });
+      });
+      lastUnits = buildQuestionUnits(allFields);
+      if (!lastUnits.length) {
+        throw new Error("No answerable fields found on this tab (checked every frame). Open the application form first, then try again.");
+      }
+      return harvestAllFrames(tab, frameIdsWithFields);
+    })
+    .then(function (harvested) {
+      if (Object.keys(harvested).length) {
+        var learnedPage = learnAnswers(answers, harvested, lastUnits);
+        answers = learnedPage.answers;
+        if (learnedPage.changed) {
+          saveSoon({ answers: answers });
+          noteParts.push("Remembered " + learnedPage.changed + " answer(s) you filled on this page.");
+        }
+      }
+      var profile = gatherProfile();
+      fillRunHandlers = {
+        onProgress: function (msg) {
+          setStatus("Filling… " + (msg.processed || 0) + "/" + (msg.total || 0) +
+            (msg.current ? " — " + msg.current : ""));
+        },
+        onNewFields: onNewFields,
+        onResult: onResult
+      };
+      return Promise.all(frameIdsWithFields.map(function (fid) {
+        return frameMessage(tab, fid, {
+          type: "START_FILL_SESSION", sessionId: sessionId, profile: profile, answers: answers
+        }).catch(function () { return null; });
+      }));
+    })
+    .then(function () {
+      // Covered fields are already filling on the page; ask the provider
+      // about the rest in parallel and stream the answers in.
+      var profile = gatherProfile();
+      var missing = lastUnits.filter(function (u) { return !unitCovered(u, answers, profile); });
+      var aiReady;
+      try { requireApiKey(); }
+      catch (e) {
+        noteParts.push("AI answers skipped: " + e.message);
+        aiReady = Promise.resolve();
+      }
+      if (!aiReady) {
+        if (!missing.length) {
+          aiReady = Promise.resolve();
+        } else {
+          llmPending++;
+          setStatus("Filling covered fields now; asking your provider about " + missing.length + " more field(s)…");
+          $("outputArea").value = "";
+          aiReady = generateAnswers(missing)
+            .then(function (map) {
+              if (!Object.keys(map).length) {
+                noteParts.push("AI returned no usable answers for " + missing.length + " field(s) — I'll ask you about those below.");
+                return;
+              }
+              var learned = learnAnswers(answers, map, lastUnits);
+              answers = learned.answers;
+              saveSoon({ answers: answers });
+              noteParts.push("AI answered " + Object.keys(map).length + " field(s) on this page (including radio/checkbox groups).");
+              sendFillMore();
+            })
+            .catch(function (err) {
+              noteParts.push("AI answers failed (" + err.message + "); I'll ask you about anything still uncovered below.");
+            })
+            .then(function () { llmPending--; lastNewAt = Date.now(); });
+        }
+      }
+      return aiReady;
+    })
+    .then(function () { return waitQuiet(); })
+    .then(function () {
+      return Promise.all(frameIdsWithFields.map(function (fid) {
+        return frameMessage(tab, fid, { type: "FILL_END", sessionId: sessionId }).catch(function () { return null; });
+      }));
+    })
+    .then(function () {
+      return Promise.all(frameIdsWithFields.map(function (fid) { return waitFrameResult(fid, 20000); }));
+    })
+    .then(function (results) {
+      var merged = { filled: [], skipped: [] };
+      results.forEach(function (r) {
+        (r.filled || []).forEach(function (x) { merged.filled.push(x); });
+        (r.skipped || []).forEach(function (x) { merged.skipped.push(x); });
+      });
+      cleanup();
+      renderFillResult(merged, noteParts.join(" "));
+      var ua = unansweredUnits(lastUnits, answers, gatherProfile());
+      renderUnanswered(ua.units, ua.notes);
+      if (ua.units.length) {
+        setStatus(ua.units.length + " field(s) still need your answer — see \"Needs your answer\" below.");
+      } else {
+        setStatus("Fill finished. Review every field before continuing.", "ok");
+      }
+      return merged;
+    })
+    .catch(function (err) {
+      cleanup();
+      if (tab && frameIdsWithFields.length) {
+        frameIdsWithFields.forEach(function (fid) {
+          frameMessage(tab, fid, { type: "CANCEL_FILL_SESSION", sessionId: sessionId }).catch(function () { return null; });
+        });
+      }
+      throw err;
+    });
+}
+
 $("fillBtn").addEventListener("click", function () {
   setBusy(true);
-  setStatus("Filling this page...");
+  setStatus("Reading form fields on this tab (all frames)...");
   saveProfile();
-  var noteParts = [];
-  // Agent flow for this page:
-  //  1. Remember anything the user already typed/picked on the page itself.
-  //  2. Ask the provider only for fields neither profile nor saved answers cover.
-  //  3. Fill, then ask the user (in-panel, or highlighted on the page) about
-  //     whatever is still unanswered -- and remember those answers too.
-  chrome.storage.local.get("answers")
-    .then(function (stored) {
-      var answers = stored.answers || {};
-      return tabMessage({ type: "GET_FORM_FIELDS" })
-        .catch(function () { return null; })
-        .then(function (resp) {
-          var fields = resp && resp.ok && resp.fields ? resp.fields : null;
-          lastUnits = fields ? buildQuestionUnits(fields) : [];
-          return harvestPageAnswers().then(function (harvested) {
-            if (fields && Object.keys(harvested).length) {
-              var learnedPage = learnAnswers(answers, harvested, lastUnits);
-              if (learnedPage.changed) {
-                answers = learnedPage.answers;
-                saveSoon({ answers: answers });
-                noteParts.push("Remembered " + learnedPage.changed + " answer(s) you filled on this page.");
-              } else {
-                answers = learnedPage.answers;
-              }
-            }
-            try { requireApiKey(); }
-            catch (e) { noteParts.push("AI answers skipped: " + e.message); return answers; }
-            if (!fields) return answers;
-            var profile = gatherProfile();
-            var missing = lastUnits.filter(function (u) { return !unitCovered(u, answers, profile); });
-            if (!missing.length) return answers;
-            setStatus("Asking your provider to answer " + missing.length + " field(s) not covered by your profile/saved answers...");
-            $("outputArea").value = "";
-            return generateAnswers(missing)
-              .then(function (map) {
-                if (!Object.keys(map).length) {
-                  noteParts.push("AI returned no usable answers for " + missing.length + " field(s) — I'll ask you about those below.");
-                  return answers;
-                }
-                var learned = learnAnswers(answers, map, lastUnits);
-                saveSoon({ answers: learned.answers });
-                noteParts.push("AI answered " + Object.keys(map).length + " field(s) on this page (including radio/checkbox groups).");
-                return learned.answers;
-              })
-              .catch(function (err) {
-                noteParts.push("AI answers failed (" + err.message + "); I'll ask you about anything still uncovered below.");
-                return answers;
-              });
-          });
-        })
-        .catch(function () { return answers; });
-    })
-    .then(function (answers) {
-      return fillAndShow(answers, noteParts.join(" "));
-    })
+  runFillFlow()
     .catch(function (err) { setStatus(err.message, "error"); })
     .finally(function () { setBusy(false); });
 });

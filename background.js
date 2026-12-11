@@ -13,8 +13,76 @@ chrome.action.onClicked.addListener(function (tab) {
   }
 });
 
+// --- Content-script assurance -------------------------------------------------
+// The panel fills forms that may live in subframes (embedded ATS forms) or on
+// tabs opened before the extension was installed/reloaded. ENSURE_CONTENT
+// pings every frame of the tab and injects lib/core.js + content.js into any
+// frame that does not answer, so the panel can then address frames directly.
+function pingFrame(tabId, frameId) {
+  return new Promise(function (resolve) {
+    var done = false;
+    var timer = setTimeout(function () { if (!done) { done = true; resolve(false); } }, 1200);
+    try {
+      var p = chrome.tabs.sendMessage(tabId, { type: "REZI_PING" }, { frameId: frameId });
+      Promise.resolve(p).then(function (resp) {
+        if (!done) { done = true; clearTimeout(timer); resolve(!!(resp && resp.type === "REZI_PONG")); }
+      }).catch(function () { if (!done) { done = true; clearTimeout(timer); resolve(false); } });
+    } catch (e) {
+      if (!done) { done = true; clearTimeout(timer); resolve(false); }
+    }
+  });
+}
+
+function injectFrame(tabId, frameId) {
+  return new Promise(function (resolve) {
+    try {
+      chrome.scripting.executeScript(
+        { target: { tabId: tabId, frameIds: [frameId] }, files: ["lib/core.js", "content.js"], injectImmediately: true },
+        function () { void chrome.runtime.lastError; resolve(); }
+      );
+    } catch (e) { resolve(); }
+  });
+}
+
+async function ensureContent(tabId) {
+  var frames = [];
+  try {
+    var all = await chrome.webNavigation.getAllFrames({ tabId: tabId });
+    frames = (all || []).filter(function (f) { return f && typeof f.frameId === "number"; });
+  } catch (e) { frames = []; }
+  if (!frames.length) frames = [{ frameId: 0, url: "" }];
+  var ready = [];
+  for (var i = 0; i < frames.length; i++) {
+    var f = frames[i];
+    var ok = await pingFrame(tabId, f.frameId);
+    if (!ok && /^https?:\/\//i.test(f.url || "")) {
+      await injectFrame(tabId, f.frameId);
+      ok = await pingFrame(tabId, f.frameId);
+    }
+    if (ok) ready.push(f.frameId);
+  }
+  return { ok: true, frames: ready };
+}
+
+// SPA navigations-ahead-of-content-script: re-assure frames when the tab
+// changes URL without a full load (history-state updates).
+if (chrome.webNavigation && chrome.webNavigation.onHistoryStateUpdated) {
+  chrome.webNavigation.onHistoryStateUpdated.addListener(function (details) {
+    if (details && typeof details.tabId === "number") {
+      ensureContent(details.tabId).catch(function () {});
+    }
+  });
+}
+
 chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
   if (!msg || !msg.type) return undefined;
+
+  if (msg.type === "ENSURE_CONTENT") {
+    var ensureTabId = typeof msg.tabId === "number" ? msg.tabId : (sender.tab && sender.tab.id);
+    if (typeof ensureTabId !== "number") { sendResponse({ ok: false, frames: [0] }); return undefined; }
+    ensureContent(ensureTabId).then(function (r) { sendResponse(r); }).catch(function () { sendResponse({ ok: false, frames: [0] }); });
+    return true;
+  }
 
   if (msg.type === "JOB_CAPTURED" && msg.job && typeof msg.job === "object") {
     var job = {
