@@ -1,9 +1,9 @@
 # Rezifi Rebuilt (BYOK)
 
-Unofficial, clean-room recreation of the Rezifi job-application Chrome extension
-(original unpacked source inspected at `../rezifi-source/1.2.21_0`), rebuilt to
-call **your own** Groq, NVIDIA NIM, or OpenAI-compatible API key instead of
-Rezifi's backend.
+Unofficial, clean-room recreation of the Rezifi job-application Chrome extension,
+rebuilt to call **your own** Groq, NVIDIA NIM, or OpenAI-compatible API key
+instead of Rezifi's backend. Not affiliated with or endorsed by Rezifi; the
+name is used only to describe the tool this recreates.
 
 There is no Rezifi account, sign-in, paywall, or server here. Your key, profile,
 resume, saved answers, tracked jobs, and generated outputs live in
@@ -108,7 +108,7 @@ The side panel has seven tabs, in workflow order:
   where you genuinely have that experience.
 - **Tailor resume** — rewrites your resume text toward the job's keywords as
   **LaTeX code** (complete `.tex`, using the sample template skeleton in
-  `docs/My-sample-latex-resume.md`: `\employer`, `\project`, `\techstack`,
+  `docs/sample-latex-resume.md`: `\employer`, `\project`, `\techstack`,
   `\education` commands), downloaded via **Download .tex** — compile it
   yourself (Overleaf/TeX Live) for a PDF. Prompts forbid inventing employers,
   dates, degrees, or metrics, require escaping LaTeX specials, and the output
@@ -272,3 +272,10 @@ preview/edit answers before filling.
   actions.
 - `tests/core.test.js` — unit tests for the shared logic above (providers,
   prompts, matching, keyword coverage, Tracker, live boards).
+- `docs/sample-latex-resume.md` — anonymised sample LaTeX resume template with
+  the same skeleton the tailor prompt emits.
+
+## License
+
+MIT — see [LICENSE](LICENSE). Rezifi is a trademark of its respective owner;
+this project is not affiliated with or endorsed by Rezifi.
