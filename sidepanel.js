@@ -527,6 +527,21 @@ function collectTabs() {
   return Array.prototype.slice.call(document.querySelectorAll('[role="tab"]'));
 }
 
+// Scroll only the tab rail so the active tab is fully visible.
+// (scrollIntoView would also pan the whole page sideways.)
+function revealTabInRail(tab) {
+  var list = tab.closest ? tab.closest('[role="tablist"]') : null;
+  if (!list) {
+    if (tab.scrollIntoView) tab.scrollIntoView({ block: "nearest", inline: "nearest" });
+    return;
+  }
+  var pad = 4; /* tablist padding: var(--space-2xs) */
+  var rail = list.getBoundingClientRect();
+  var rect = tab.getBoundingClientRect();
+  if (rect.left < rail.left + pad) list.scrollLeft -= rail.left + pad - rect.left;
+  else if (rect.right > rail.right - pad) list.scrollLeft += rect.right - (rail.right - pad);
+}
+
 function activateTab(tabId, focusTab) {
   var target = null;
   collectTabs().forEach(function (tab) {
@@ -538,7 +553,7 @@ function activateTab(tabId, focusTab) {
     if (active) target = tab;
   });
   if (target) {
-    if (target.scrollIntoView) target.scrollIntoView({ block: "nearest", inline: "nearest" });
+    revealTabInRail(target);
     if (focusTab) target.focus();
   }
   return target;
@@ -571,6 +586,55 @@ if (tabListEl) {
     else if (event.key === "End") next = tabs[tabs.length - 1];
     if (next) { event.preventDefault(); userActivateTab(next.id, true); }
   });
+
+  /* Scrolling the overflowing rail: a vertical mouse wheel does not move a
+     horizontal rail, and macOS overlay scrollbars are easy to miss, so
+     translate wheel-over-rail to sideways scroll (releasing to the page at
+     either end) and allow click-drag scrolling. Trackpad horizontal swipes
+     and touch pans already scroll natively. */
+  tabListEl.addEventListener("wheel", function (event) {
+    if (Math.abs(event.deltaX) >= Math.abs(event.deltaY)) return;
+    var max = tabListEl.scrollWidth - tabListEl.clientWidth;
+    if (max <= 0) return;
+    var unit = event.deltaMode === 1 ? 33 : event.deltaMode === 2 ? tabListEl.clientHeight : 1;
+    var nextLeft = Math.min(max, Math.max(0, tabListEl.scrollLeft + event.deltaY * unit));
+    if (nextLeft === tabListEl.scrollLeft) return; /* at that end: let the page scroll */
+    event.preventDefault();
+    tabListEl.scrollLeft = nextLeft;
+  }, { passive: false });
+
+  var tabDrag = null;
+  var suppressTabClickUntil = 0;
+  tabListEl.addEventListener("pointerdown", function (event) {
+    suppressTabClickUntil = 0; /* a new press starts a fresh click */
+    if (event.pointerType !== "mouse" || event.button !== 0) return;
+    if (tabListEl.scrollWidth <= tabListEl.clientWidth) return;
+    tabDrag = { startX: event.clientX, startLeft: tabListEl.scrollLeft, moved: false };
+  });
+  tabListEl.addEventListener("pointermove", function (event) {
+    if (!tabDrag) return;
+    var dx = tabDrag.startX - event.clientX;
+    if (!tabDrag.moved && Math.abs(dx) < 6) return;
+    if (!tabDrag.moved) {
+      tabDrag.moved = true;
+      try { tabListEl.setPointerCapture(event.pointerId); } catch (e) { /* keep receiving moves on the rail */ }
+    }
+    tabListEl.scrollLeft = tabDrag.startLeft + dx;
+  });
+  function endTabDrag() {
+    if (tabDrag && tabDrag.moved) suppressTabClickUntil = Date.now() + 500;
+    tabDrag = null;
+  }
+  tabListEl.addEventListener("pointerup", endTabDrag);
+  tabListEl.addEventListener("pointercancel", endTabDrag);
+  /* A drag ending on a tab fires click on it afterwards; swallow that one
+     click so dragging the rail never switches panels. */
+  tabListEl.addEventListener("click", function (event) {
+    if (Date.now() > suppressTabClickUntil) return;
+    suppressTabClickUntil = 0;
+    event.preventDefault();
+    event.stopPropagation();
+  }, true);
 }
 
 /* Find jobs: builds ready-to-open search links (direct site searches where
@@ -594,6 +658,19 @@ function selectedSites() {
   });
 }
 
+var SEARCH_LEVELS = [
+  { id: "internship", elId: "searchLevelInternship" },
+  { id: "entry", elId: "searchLevelEntry" },
+  { id: "fresher", elId: "searchLevelFresher" }
+];
+
+function selectedLevels() {
+  return SEARCH_LEVELS.filter(function (lv) {
+    var el = $(lv.elId);
+    return el && el.checked;
+  }).map(function (lv) { return lv.id; });
+}
+
 function readSearchInput() {
   var keywords = $("searchKeywordsInput").value.trim();
   if (!keywords) {
@@ -610,6 +687,7 @@ function readSearchInput() {
     keywords: keywords,
     location: $("searchLocationInput").value.trim(),
     recency: $("searchRecencySelect").value,
+    levels: selectedLevels(),
     sites: sites
   };
 }
@@ -619,10 +697,32 @@ function quotedKeywords(keywords) {
   return '"' + keywords + '"';
 }
 
-function googleQueryFor(sites, keywords, location) {
+function googleQueryFor(sites, keywords, location, levels) {
   var query = sites.map(function (s) { return s.domain; }).join(" OR ") + " " + quotedKeywords(keywords);
   if (location) query += " " + location;
+  var group = Core.experienceGoogleGroup(levels);
+  if (group) query += " " + group;
   return query;
+}
+
+// Level wordings appended to direct-site keyword searches (Indeed, Glassdoor,
+// Wellfound have no experience parameter we can rely on, so the words go
+// into the keywords; LinkedIn gets its native f_E filter instead).
+function levelKeywordSuffix(levels) {
+  var terms = Core.experienceTerms(levels);
+  if (!terms.length) return "";
+  return " " + terms.map(function (t) {
+    return /[\s-]/.test(t) ? '"' + t + '"' : t;
+  }).join(" OR ");
+}
+
+function linkedInLevelCodes(levels) {
+  var codes = [];
+  (levels || []).forEach(function (id) {
+    var lv = Core.EXPERIENCE_LEVELS[id];
+    if (lv && codes.indexOf(lv.linkedIn) < 0) codes.push(lv.linkedIn);
+  });
+  return codes.join(",");
 }
 
 function googleSearchUrl(query, recency) {
@@ -639,8 +739,8 @@ function googleSearchUrl(query, recency) {
   return url;
 }
 
-function directSearchUrl(site, keywords, location, recency) {
-  var k = encodeURIComponent(keywords);
+function directSearchUrl(site, keywords, location, recency, levels) {
+  var k = encodeURIComponent(site.id === "linkedin" ? keywords : keywords + levelKeywordSuffix(levels));
   var url;
   switch (site.id) {
     case "indeed":
@@ -651,6 +751,8 @@ function directSearchUrl(site, keywords, location, recency) {
       return url;
     case "linkedin":
       url = "https://www.linkedin.com/jobs/search/?keywords=" + k;
+      var levelCodes = linkedInLevelCodes(levels);
+      if (levelCodes) url += "&f_E=" + encodeURIComponent(levelCodes);
       if (location) url += "&location=" + encodeURIComponent(location);
       if (recency !== "any") url += "&f_TPR=" + (recency === "day" ? "r86400" : recency === "3days" ? "r259200" : recency === "week" ? "r604800" : "r2592000");
       return url;
@@ -673,16 +775,18 @@ function buildSearchLinks(input) {
   if (input.sites.length > 1) {
     links.push({
       label: "Google — all selected sites",
-      url: googleSearchUrl(googleQueryFor(input.sites, input.keywords, input.location), input.recency)
+      url: googleSearchUrl(googleQueryFor(input.sites, input.keywords, input.location, input.levels), input.recency)
     });
   }
   input.sites.forEach(function (site) {
     var phrase = quotedKeywords(input.keywords) + (input.location ? " " + input.location : "");
+    var group = Core.experienceGoogleGroup(input.levels);
+    if (group) phrase += " " + group;
     links.push({
       label: site.label + (site.kind === "google" ? " (via Google)" : ""),
       url: site.kind === "google"
         ? googleSearchUrl(site.domain + " " + phrase, input.recency)
-        : directSearchUrl(site, input.keywords, input.location, input.recency)
+        : directSearchUrl(site, input.keywords, input.location, input.recency, input.levels)
     });
   });
   return links;
@@ -700,7 +804,10 @@ function renderSearchResults() {
     anchor.href = link.url;
     anchor.target = "_blank";
     anchor.rel = "noopener noreferrer";
-    anchor.textContent = link.label + " — " + input.keywords;
+    var levelLabels = (input.levels || []).map(function (id) {
+      return Core.EXPERIENCE_LEVELS[id] ? Core.EXPERIENCE_LEVELS[id].label : id;
+    }).join(", ");
+    anchor.textContent = link.label + " — " + input.keywords + (levelLabels ? " · " + levelLabels : "");
     var hint = document.createElement("span");
     hint.className = "visually-hidden";
     hint.textContent = " (opens in new tab)";
@@ -830,7 +937,7 @@ $("searchJobsBtn").addEventListener("click", renderSearchResults);
 $("copyQueryBtn").addEventListener("click", function () {
   var input = readSearchInput();
   if (!input) return;
-  var query = googleQueryFor(input.sites, input.keywords, input.location);
+  var query = googleQueryFor(input.sites, input.keywords, input.location, input.levels);
   navigator.clipboard.writeText(query)
     .then(function () { setStatus("Google query copied — paste it into Google.", "ok"); })
     .catch(function () { setStatus("Clipboard blocked — press Search jobs and copy the Google link instead.", "error"); });
@@ -928,6 +1035,7 @@ $("fetchBoardsBtn").addEventListener("click", function () {
   var type = $("boardTypeSelect").value;
   var keywords = $("searchKeywordsInput").value.trim();
   var location = $("searchLocationInput").value.trim();
+  var levels = selectedLevels();
   setBusy(true);
   $("boardErrors").textContent = "";
   setStatus("Fetching live listings from " + tokens.length + " board(s)…");
@@ -958,7 +1066,7 @@ $("fetchBoardsBtn").addEventListener("click", function () {
       if (r.error) failed.push(r.token + " (" + r.error + ")");
       all = all.concat(r.jobs);
     });
-    var filtered = Core.filterBoardJobs(all, keywords, location);
+    var filtered = Core.filterBoardJobs(all, keywords, location, levels);
     currentBoardJobs = filtered;
     renderBoardResults();
     if (failed.length) {
@@ -966,7 +1074,8 @@ $("fetchBoardsBtn").addEventListener("click", function () {
         ". Check the board name/type — the slug is the part after the site's board URL (e.g. boards.greenhouse.io/<slug>).";
     }
     setStatus(
-      "Fetched " + all.length + " live listing(s); " + filtered.length + " match your keyword/location filters" +
+      "Fetched " + all.length + " live listing(s); " + filtered.length + " match your keyword/location" +
+      (levels.length ? "/experience" : "") + " filters" +
       (filtered.length > 100 ? " (showing first 100)" : "") + ".",
       filtered.length ? "ok" : ""
     );
@@ -983,6 +1092,7 @@ function gatherJobSearch() {
     keywords: $("searchKeywordsInput").value,
     location: $("searchLocationInput").value,
     recency: $("searchRecencySelect").value,
+    levels: selectedLevels(),
     sites: selectedSites().map(function (s) { return s.id; }),
     boards: $("boardTokensInput").value,
     boardType: $("boardTypeSelect").value
@@ -1002,6 +1112,13 @@ function saveJobSearch() {
 SEARCH_SITES.forEach(function (site) {
   var el = $(site.elId);
   if (el) el.addEventListener("change", saveJobSearch);
+});
+SEARCH_LEVELS.forEach(function (lv) {
+  var el = $(lv.elId);
+  if (el) el.addEventListener("change", function () {
+    saveJobSearch();
+    if ($("searchKeywordsInput").value.trim() && selectedSites().length) renderSearchResults();
+  });
 });
 
 function updateDownloadButton() {
@@ -2199,6 +2316,12 @@ if (chrome.storage && chrome.storage.local) {
         SEARCH_SITES.forEach(function (site) {
           var el = $(site.elId);
           if (el) el.checked = savedSearch.sites.indexOf(site.id) >= 0;
+        });
+      }
+      if (Array.isArray(savedSearch.levels)) {
+        SEARCH_LEVELS.forEach(function (lv) {
+          var el = $(lv.elId);
+          if (el) el.checked = savedSearch.levels.indexOf(lv.id) >= 0;
         });
       }
       if (savedSearch.boards) $("boardTokensInput").value = savedSearch.boards;

@@ -429,6 +429,28 @@ assert.strictEqual(Core.filterBoardJobs(mixed, "react", "").length, 2);
 assert.strictEqual(Core.filterBoardJobs(mixed, "react", "india").length, 1);
 assert.strictEqual(Core.filterBoardJobs(mixed, "react", "remote").length, 1);
 
+// Experience levels: each level ORs its wordings; several levels union.
+const levelJobs = [
+  { title: "Software Engineer Intern", company: "Acme", location: "Remote", description: "", employmentType: "", url: "https://x/i1" },
+  { title: "Backend Developer", company: "Acme", location: "Remote", description: "Entry level role, 0-2 years", employmentType: "", url: "https://x/i2" },
+  { title: "Senior Backend Developer", company: "Acme", location: "Remote", description: "5+ years of experience", employmentType: "Full-time", url: "https://x/i3" },
+  { title: "Support Engineer", company: "Acme", location: "Remote", description: "Freshers with no experience may apply", employmentType: "", url: "https://x/i4" }
+];
+assert.strictEqual(Core.experienceGoogleGroup([]), "");
+assert.strictEqual(Core.experienceGoogleGroup(["bogus"]), "");
+assert.strictEqual(Core.experienceGoogleGroup(["internship"]), "(internship OR intern)");
+assert.strictEqual(Core.experienceGoogleGroup(["internship", "fresher"]),
+  '(internship OR intern OR fresher OR freshers OR "fresh graduate" OR "no experience" OR "0 years experience")');
+assert.deepStrictEqual(Core.experienceTerms(["entry", "entry"]),
+  ["entry level", "new grad", "recent graduate", "0-2 years", "0-1 year"]);
+assert.strictEqual(Core.filterBoardJobs(levelJobs, "", "", []).length, 4);
+assert.strictEqual(Core.filterBoardJobs(levelJobs, "", "").length, 4);
+assert.strictEqual(Core.filterBoardJobs(levelJobs, "", "", ["internship"]).length, 1);
+assert.strictEqual(Core.filterBoardJobs(levelJobs, "", "", ["entry"]).length, 1);
+assert.strictEqual(Core.filterBoardJobs(levelJobs, "", "", ["fresher"]).length, 1);
+assert.strictEqual(Core.filterBoardJobs(levelJobs, "", "", ["entry", "fresher"]).length, 2);
+assert.strictEqual(Core.filterBoardJobs(levelJobs, "backend", "", ["entry"]).length, 1);
+
 // Read-back snapshots: a fill only counts as landed when the field's own
 // value/checked state matches the wanted answer after setting it.
 assert.strictEqual(Core.snapshotMatchesAnswer("ada@example.com", { value: "ada@example.com" }), true);

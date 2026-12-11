@@ -87,6 +87,15 @@
           </select>
         </label>
         <fieldset class="sites">
+          <legend>Experience level (optional; pick several)</legend>
+          <div class="checks">
+            <label class="check"><input type="checkbox" id="searchLevelInternship" name="searchLevels" value="internship" /> Internship</label>
+            <label class="check"><input type="checkbox" id="searchLevelEntry" name="searchLevels" value="entry" /> Entry level</label>
+            <label class="check"><input type="checkbox" id="searchLevelFresher" name="searchLevels" value="fresher" /> Fresher</label>
+          </div>
+          <p class="hint">No tick = any level. Ticked levels match any of their wordings (Fresher also matches “freshers”, “no experience”, …), so ticking several widens the match instead of narrowing it. Postings that never mention a level are dropped on live-board results while a level is ticked.</p>
+        </fieldset>
+        <fieldset class="sites">
           <legend>Where to search</legend>
           <div class="checks">
             <label class="check"><input type="checkbox" id="searchSiteIndeed" name="searchSites" value="indeed" checked /> Indeed</label>
@@ -104,7 +113,7 @@
         <ul id="searchResults" class="results" aria-label="Job search results"></ul>
 
         <h3 class="find-suggest-heading">Company boards: live listings</h3>
-        <p class="hint">Fetches real openings from companies’ public Greenhouse, Lever, or Ashby boards (their official public APIs: no scraping, no API key). Enter board names below; the Role/keywords and Location fields above filter the results. The recency filter does not apply here.</p>
+        <p class="hint">Fetches real openings from companies’ public Greenhouse, Lever, or Ashby boards (their official public APIs: no scraping, no API key). Enter board names below; the Role/keywords, Location, and Experience level fields above filter the results. The recency filter does not apply here.</p>
         <label for="boardTokensInput">Company boards (names or board URLs, comma-separated)
           <textarea id="boardTokensInput" name="boardTokens" rows="3" placeholder="e.g. stripe, figma, notion&#10;or paste https://boards.greenhouse.io/stripe"></textarea>
         </label>

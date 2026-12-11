@@ -78,11 +78,14 @@ header p, .hint {
   margin: 0 0 var(--space-sm);
 }
 
-/* Sticky segmented tab rail: one compact row with horizontal scroll on narrow panels. */
+/* Sticky segmented tab rail: one compact row. Seven tabs do not fit a
+   narrow panel, so the rail scrolls sideways — thin visible scrollbar,
+   plus wheel/drag scrolling wired in sidepanel.js. */
 .tabs {
   position: sticky;
   top: 0;
   z-index: var(--z-sticky-nav);
+  min-width: 0;
   background: var(--color-paper);
   padding: var(--space-xs) 0 var(--space-sm);
 }
@@ -91,13 +94,22 @@ header p, .hint {
   display: flex;
   gap: var(--space-2xs);
   overflow-x: auto;
-  scrollbar-width: none;
+  overscroll-behavior-x: contain;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-ink-rule) transparent;
+  scroll-padding-inline: var(--space-2xs);
   background: var(--color-paper-2);
   border: var(--rule-hair) solid var(--color-rule);
   border-radius: var(--radius-card);
   padding: var(--space-2xs);
 }
-.tabs [role="tablist"]::-webkit-scrollbar { display: none; }
+.tabs [role="tablist"]::-webkit-scrollbar { height: 4px; }
+.tabs [role="tablist"]::-webkit-scrollbar-track { background: transparent; }
+.tabs [role="tablist"]::-webkit-scrollbar-thumb {
+  background: var(--color-ink-rule);
+  border-radius: var(--radius-pill);
+}
 
 .tab {
   position: relative;
@@ -105,7 +117,9 @@ header p, .hint {
   min-height: 36px;
   min-width: 0;
   margin: 0;
-  padding: var(--space-xs) var(--space-sm);
+  /* Tighter side padding than other buttons: 7 tabs in a narrow panel. */
+  padding: var(--space-xs);
+  cursor: grab;
   border: var(--rule-hair) solid transparent;
   border-radius: var(--radius-input);
   background: transparent;
@@ -124,6 +138,7 @@ header p, .hint {
   color: var(--color-ink);
   background: var(--color-paper-3);
 }
+.tabs [role="tablist"]:active .tab { cursor: grabbing; }
 .tab:active { transform: none; }
 .tab[aria-selected="true"] {
   background: var(--color-paper-3);
