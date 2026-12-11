@@ -3,16 +3,20 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f3f5f8" />
-    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#10151c" />
+    <meta name="description" content="BYOK Chrome side panel for configuring AI providers, finding jobs, tracking applications, tailoring resumes, and autofilling forms." />
+    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f5f1e8" />
+    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#141917" />
     <title>Rezifi Rebuilt (BYOK)</title>
     <link rel="stylesheet" href="sidepanel.css" />
   </head>
   <body>
     <a class="skip-link" href="#main">Skip to panel content</a>
     <header>
-      <h1><span translate="no">Rezifi Rebuilt</span> <span class="badge" translate="no">BYOK</span></h1>
-      <p>Unofficial clean-room recreation. Uses your own <span translate="no">Groq</span> / <span translate="no">NVIDIA NIM</span> key — no Rezifi account or paywall. Free provider tiers are rate-limited.</p>
+      <div class="header-top">
+        <h1><span translate="no">Rezifi Rebuilt</span></h1>
+        <span class="mode-tag" translate="no">BYOK</span>
+      </div>
+      <p>Unofficial clean-room recreation. Uses your own <span translate="no">Groq</span> or <span translate="no">NVIDIA NIM</span> key: no Rezifi account or paywall. Free provider tiers are rate-limited.</p>
     </header>
 
     <main id="main" tabindex="-1">
@@ -42,7 +46,7 @@
         </label>
         <label for="apiKeyInput">API key
           <span class="input-with-action">
-            <input id="apiKeyInput" name="apiKey" type="password" autocomplete="new-password" spellcheck="false" autocapitalize="off" placeholder="Paste your own key — stored only in this browser" />
+            <input id="apiKeyInput" name="apiKey" type="password" autocomplete="new-password" spellcheck="false" autocapitalize="off" placeholder="Paste your own key (stored only in this browser)" />
             <button id="toggleApiKeyBtn" class="btn-secondary btn-compact" type="button" aria-label="Show API key" aria-pressed="false">Show</button>
           </span>
         </label>
@@ -58,12 +62,12 @@
 
       <section role="tabpanel" id="panel-find" class="panel" aria-labelledby="tab-find" tabindex="0" hidden>
         <h2>Find latest jobs</h2>
-        <p class="hint">AI suggestions use only your resume <strong>text</strong> from the Profile tab (paste it, or upload a <code>.txt</code>/<code>.md</code> file there) plus your profile — sent only to your chosen provider. Roles and keywords are grounded in that text; no skills are invented.</p>
-        <button id="roleSearchBtn" class="btn-secondary" type="button">Suggest roles &amp; keywords from my resume</button>
+        <p class="hint">AI suggestions use only your resume <strong>text</strong> from the Profile tab (paste it, or upload a <code>.txt</code> or <code>.md</code> file there) plus your profile, sent only to your chosen provider. Roles and keywords are grounded in that text; no skills are invented.</p>
+        <button id="roleSearchBtn" class="btn-secondary" type="button">Suggest roles &amp; keywords</button>
         <div id="roleSearchResults" hidden>
-          <h3 class="find-suggest-heading">Suggested roles — click to select one or more</h3>
+          <h3 class="find-suggest-heading">Suggested roles (click to select one or more)</h3>
           <ul id="roleSuggestions" class="suggestions"></ul>
-          <h3 class="find-suggest-heading">Keywords — click to add/remove</h3>
+          <h3 class="find-suggest-heading">Keywords (click to add or remove)</h3>
           <div id="keywordSuggestions" class="chips"></div>
           <p class="hint" id="roleSearchNote"></p>
         </div>
@@ -71,7 +75,7 @@
           <input id="searchKeywordsInput" name="searchKeywords" autocomplete="off" spellcheck="false" placeholder="e.g. &quot;Full stack developer&quot;" />
         </label>
         <label for="searchLocationInput">Location (optional)
-          <input id="searchLocationInput" name="searchLocation" autocomplete="off" placeholder="e.g. Bengaluru, India — blank searches everywhere" />
+          <input id="searchLocationInput" name="searchLocation" autocomplete="off" placeholder="e.g. Bengaluru, India (blank searches everywhere)" />
         </label>
         <label for="searchRecencySelect">Posted within
           <select id="searchRecencySelect" name="searchRecency">
@@ -96,17 +100,17 @@
         </fieldset>
         <button id="searchJobsBtn" class="btn-primary" type="button">Search jobs</button>
         <button id="copyQueryBtn" class="btn-secondary" type="button">Copy Google query</button>
-        <p class="hint">Opens each site's own latest results in a new tab — nothing is scraped. Open a posting, then capture it in the Job tab.</p>
+        <p class="hint">Opens each site’s own latest results in a new tab; nothing is scraped. Open a posting, then capture it in the Job tab.</p>
         <ul id="searchResults" class="results" aria-label="Job search results"></ul>
 
-        <h3 class="find-suggest-heading">Company boards — live listings</h3>
-        <p class="hint">Fetches real openings from companies' public Greenhouse, Lever, or Ashby boards (their official public APIs — no scraping, no API key). Enter board names below; the Role/keywords and Location fields above filter the results. The recency filter does not apply here.</p>
+        <h3 class="find-suggest-heading">Company boards: live listings</h3>
+        <p class="hint">Fetches real openings from companies’ public Greenhouse, Lever, or Ashby boards (their official public APIs: no scraping, no API key). Enter board names below; the Role/keywords and Location fields above filter the results. The recency filter does not apply here.</p>
         <label for="boardTokensInput">Company boards (names or board URLs, comma-separated)
           <textarea id="boardTokensInput" name="boardTokens" rows="3" placeholder="e.g. stripe, figma, notion&#10;or paste https://boards.greenhouse.io/stripe"></textarea>
         </label>
         <label for="boardTypeSelect">Board type
           <select id="boardTypeSelect" name="boardType">
-            <option value="auto" selected>Auto — try Greenhouse, Lever, Ashby</option>
+            <option value="auto" selected>Auto: try Greenhouse, Lever, Ashby</option>
             <option value="greenhouse">Greenhouse</option>
             <option value="lever">Lever</option>
             <option value="ashby">Ashby</option>
@@ -135,14 +139,14 @@
         <div class="actions">
           <button id="saveJobBtn" class="btn-primary" type="button">Save job to Tracker</button>
         </div>
-        <p class="hint" id="saveJobHint">Saving keeps this posting, its application status, match score, and everything you generate for it in the Tracker tab — stored only in this browser.</p>
+        <p class="hint" id="saveJobHint">Saving keeps this posting, its application status, match score, and everything you generate for it in the Tracker tab, stored only in this browser.</p>
         <label for="jobDescArea">Description (auto-captured, or paste it here)
           <textarea id="jobDescArea" name="jobDescription" rows="9" placeholder="Open a job posting, then press Capture. If Chrome blocks reading the page, paste the posting text here."></textarea>
         </label>
       </section>
 
       <section role="tabpanel" id="panel-tracker" class="panel" aria-labelledby="tab-tracker" tabindex="0" hidden>
-        <h2>Tracker — saved jobs</h2>
+        <h2>Saved jobs</h2>
         <p class="hint">Jobs you save from the Job tab (or generate against) appear here with their status, match score, and generated outputs. Everything stays in this browser; export a CSV backup any time.</p>
         <div class="actions">
           <button id="exportJobsBtn" class="btn-secondary" type="button">Export jobs CSV</button>
@@ -176,7 +180,7 @@
           <input id="resumeFile" name="resumeFile" type="file" accept=".txt,.md,text/plain" />
         </label>
         <button id="extractProfileBtn" class="btn-secondary" type="button">Extract profile from resume</button>
-        <p class="hint">Asks your provider to pull name, contact links, location, and similar fields out of the resume text above and fill the profile fields. Review everything after — fields not stated in your resume are left unchanged.</p>
+        <p class="hint">Asks your provider to pull name, contact links, location, and similar fields out of the resume text above and fill the profile fields. Review everything after; fields not stated in your resume are left unchanged.</p>
         <details id="savedAnswersDetails" class="details-box">
           <summary>Saved screening answers <span id="savedAnswersCount" class="badge">0</span></summary>
           <p class="hint">Answers learned from previous forms and reused by Fill. Edit or delete any entry below.</p>
@@ -189,7 +193,7 @@
           </div>
         </details>
         <div class="actions profile-backup">
-          <button id="exportProfileBtn" class="btn-secondary" type="button">Export profile &amp; answers (.json)</button>
+          <button id="exportProfileBtn" class="btn-secondary" type="button">Export backup (.json)</button>
           <button id="importProfileBtn" class="btn-secondary" type="button">Import backup (.json)</button>
           <input id="importProfileFile" type="file" accept=".json,application/json" hidden />
         </div>
@@ -201,11 +205,11 @@
           <button id="analyzeBtn" class="btn-secondary" type="button">Analyze match</button>
           <button id="tailorBtn" class="btn-secondary" type="button">Tailor resume</button>
           <button id="coverBtn" class="btn-secondary" type="button">Cover letter</button>
-          <button id="answersBtn" class="btn-secondary" type="button">Answer on-page questions</button>
+          <button id="answersBtn" class="btn-secondary" type="button">Answer page questions</button>
         </div>
         <p class="hint">Answers are generated from the visible form fields on the current tab, saved locally, and reused by Fill.</p>
         <div class="actions">
-          <button id="keywordBtn" class="btn-secondary" type="button">Check ATS keyword coverage (no AI)</button>
+          <button id="keywordBtn" class="btn-secondary" type="button">Check ATS keywords</button>
         </div>
         <div id="keywordResults" aria-live="polite"></div>
         <label for="outputArea">Output
@@ -220,16 +224,16 @@
       <section role="tabpanel" id="panel-autofill" class="panel" aria-labelledby="tab-autofill" tabindex="0" hidden>
         <h2>Autofill this page</h2>
         <p class="hint callout">Fills from your profile, saved answers, and AI for remaining fields. Anything still unanswered appears under “Needs your answer” below. Never fills passwords, tax/ID numbers, bank/card, or file uploads, and never submits. Auto-advance is off unless ticked below.</p>
-        <button id="fillBtn" class="btn-primary" type="button">Fill application on this page</button>
+        <button id="fillBtn" class="btn-primary" type="button">Fill this page</button>
         <label class="check"><input type="checkbox" id="autoAdvanceInput" name="autoAdvance" /> Auto-advance to the next step after filling (never presses the final Submit/Apply)</label>
         <div id="fillSummary" class="msg" aria-live="polite"></div>
         <section id="unansweredBox" aria-labelledby="unansweredHeading" hidden>
           <h3 id="unansweredHeading">Needs your answer</h3>
-          <p class="hint">These could not be answered from your profile, resume, or the AI. Answer here — your answers are saved and reused next time this question appears — or fill a field on the page itself, then press “Remember what I filled on the page”.</p>
+          <p class="hint">These could not be answered from your profile, resume, or the AI. Answer here (saved and reused next time this question appears) or fill a field on the page itself, then press “Remember page fills”.</p>
           <div id="unansweredList"></div>
           <div class="actions">
             <button id="saveManualBtn" class="btn-primary" type="button">Save answers &amp; fill page</button>
-            <button id="rememberPageBtn" class="btn-secondary" type="button">Remember what I filled on the page</button>
+            <button id="rememberPageBtn" class="btn-secondary" type="button">Remember page fills</button>
           </div>
         </section>
       </section>

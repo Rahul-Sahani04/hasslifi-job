@@ -509,8 +509,14 @@ function requireJobAndResume(needResume) {
 }
 
 function setBusy(busy) {
+  var main = $("main");
+  if (main) main.setAttribute("aria-busy", busy ? "true" : "false");
   ["analyzeBtn", "tailorBtn", "coverBtn", "answersBtn", "fillBtn", "testBtn", "extractProfileBtn", "roleSearchBtn", "fetchBoardsBtn"].forEach(function (id) {
-    $(id).disabled = busy;
+    var el = $(id);
+    if (!el) return;
+    el.disabled = busy;
+    if (busy) el.setAttribute("aria-busy", "true");
+    else el.removeAttribute("aria-busy");
   });
 }
 
@@ -531,7 +537,10 @@ function activateTab(tabId, focusTab) {
     if (panel) panel.hidden = !active;
     if (active) target = tab;
   });
-  if (target && focusTab) target.focus();
+  if (target) {
+    if (target.scrollIntoView) target.scrollIntoView({ block: "nearest", inline: "nearest" });
+    if (focusTab) target.focus();
+  }
   return target;
 }
 

@@ -26,10 +26,12 @@ The side panel has seven tabs, in workflow order:
 - **Job** — the posting on the current tab, captured or pasted, plus Save to Tracker.
 - **Tracker** — your saved jobs with application status, notes, match scores,
   and the texts generated for each job.
-- **Profile** — who you are: profile fields and resume text.
+- **Profile** — who you are: profile fields, resume text, saved screening answers
+  manager, and JSON profile/answers backup.
 - **Generate** — match analysis, ATS keyword coverage, tailored LaTeX resume,
   cover letter, and screening answers.
-- **Fill** — autofill the application form on the current page.
+- **Fill** — autofill the application form on the current page (with optional
+  multi-step auto-advance).
 
 ## What it does
 
@@ -116,6 +118,10 @@ The side panel has seven tabs, in workflow order:
   text returns JSON (name, email, phone, links, location, etc.) and fills the
   profile fields for review. Values are copied only if stated in the resume;
   fields it doesn't state are left unchanged.
+- **Saved screening answers manager & JSON backup** — expand **Saved screening
+  answers** in the Profile tab to filter, edit, delete, or clear answers learned
+  from previous forms. Export or import your full profile, resume, and saved
+  answers as a `.json` backup at any time.
 
 ### Fill the application
 
@@ -145,8 +151,23 @@ The side panel has seven tabs, in workflow order:
   page**) before Next, so manual corrections become the saved answer.
   Sensitive/password/file fields are never harvested or asked. It **never**:
   fills passwords, PAN/Aadhaar/SSN, passport/government ID, bank/card details,
-  or captchas; uploads files; or presses Next/Submit/Apply. You review each
-  page and advance it yourself, then press Fill again.
+  or captchas; uploads files; or presses final Submit/Apply.
+- **Opt-in auto-advance** — tick **Auto-advance to the next step after
+  filling** in the Fill tab (off by default) to automatically click
+  Next/Continue buttons and refill subsequent steps (up to 10 steps), stopping
+  if unanswered fields or validation errors appear. Final Submit/Apply buttons
+  are always denied.
+
+### UI, UX & Accessibility
+
+- **Warm-paper & forest-green design system** (`tokens.css`, `base.css`,
+  `sidepanel.css`) — built with OKLCH color tokens supporting both light mode
+  and automatic dark mode (`prefers-color-scheme: dark`).
+- **Accessible navigation & states** — sticky single-row scrollable 7-tab rail
+  with ARIA roving-tabindex keyboard navigation (`ArrowLeft`/`ArrowRight`/
+  `Home`/`End`), instant `:focus-visible` outlines, `aria-busy` loading states,
+  `aria-live` status announcements, 3-channel disabled states, and
+  `prefers-reduced-motion: reduce` support.
 
 ## What is intentionally not replicated (v0.1.0)
 
@@ -244,8 +265,10 @@ preview/edit answers before filling.
   keys/endpoints stay off web pages, stores auto-captured jobs.
 - `content.js` — job extraction (including salary/type/work-type from JSON-LD),
   form-field listing, autofill (no clicks).
-- `sidepanel.html/.css/.js` — the panel UI: Provider/Find/Job/Tracker/Profile/
-  Generate/Fill tabs, live-board fetching, Tracker rendering and CSV export,
-  and the generation/autofill actions.
+- `sidepanel.html/.css/.js` + `tokens.css` + `base.css` — the panel UI:
+  OKLCH light/dark design tokens, accessible base styles, Provider/Find/Job/
+  Tracker/Profile/Generate/Fill tabs, live-board fetching, Tracker rendering
+  and CSV export, saved-answers manager, JSON backup, and generation/autofill
+  actions.
 - `tests/core.test.js` — unit tests for the shared logic above (providers,
   prompts, matching, keyword coverage, Tracker, live boards).
