@@ -165,6 +165,12 @@
       var legend = group.querySelector("legend");
       if (legend) return textOf(legend);
     }
+    // ARIA choice controls usually carry their option text as their own text.
+    var role = el.getAttribute ? el.getAttribute("role") : null;
+    if (role === "radio" || role === "checkbox" || role === "switch") {
+      var own = collapseWs(textOf(el));
+      if (own && own.length <= 120) return own;
+    }
     return prettyName(el);
   }
 
@@ -180,7 +186,9 @@
       var parent = node.parentElement;
       var sib = node.previousElementSibling;
       while (sib) {
-        if (!sib.querySelector("input, select, textarea")) {
+        var sibIsField = (sib.matches && sib.matches("input, select, textarea, [contenteditable], [role='combobox'], [role='radio'], [role='checkbox'], [role='switch']")) ||
+          (sib.querySelector && sib.querySelector("input, select, textarea, [contenteditable], [role='combobox'], [role='radio'], [role='checkbox'], [role='switch']"));
+        if (!sibIsField) {
           var t = plausibleText(textOf(sib));
           if (t) return t;
         }
@@ -266,12 +274,17 @@
   // depend on label text at all. Choice groups prefer a shared name; failing
   // that, the shared group question; failing that, DOM position.
   function groupKeyFor(el, idx, groupLabel) {
-    var isChoice = el.type === "radio" || el.type === "checkbox";
+    var isChoice = isChoiceEl(el);
     if (isChoice) {
       if (el.name && sameNameInputs(el).length > 1) return el.name;
       if (groupLabel) return "group:" + groupLabel;
       if (el.name) return el.name;
       if (el.id) return el.id;
+      // Unlabelled ARIA choice groups: key by their shared container's DOM
+      // path (stable between the collect and fill passes on the same page),
+      // so the group's options still read as one question.
+      var shared = choiceGroupFallbackKey(el);
+      if (shared) return shared;
       return "__group_" + idx;
     }
     if (el.name) {
@@ -291,16 +304,230 @@
     return style.display !== "none" && style.visibility !== "hidden" && el.getClientRects().length > 0;
   }
 
+  // ---- Custom-control classification -------------------------------------------
+  // Modern ATS forms render many fields as ARIA widgets or editable divs, and
+  // some inside open shadow roots. These helpers classify them alongside the
+  // native controls so every pass (collect / harvest / fill) sees one list.
+  function roleOf(el) {
+    return el && el.getAttribute ? (el.getAttribute("role") || "") : "";
+  }
+
+  function isChoiceEl(el) {
+    return !!el && (el.type === "radio" || el.type === "checkbox" ||
+      roleOf(el) === "radio" || roleOf(el) === "checkbox" || roleOf(el) === "switch");
+  }
+
+  function isComboboxEl(el) {
+    return !!el && roleOf(el) === "combobox" && el.tagName !== "SELECT";
+  }
+
+  function isContentEditableEl(el) {
+    return !!el && !!el.isContentEditable && !isComboboxEl(el);
+  }
+
+  var CANDIDATE_SELECTOR = "input, select, textarea, [contenteditable='true'], [contenteditable='plaintext-only'], [contenteditable=''], " +
+    "[role='combobox'], [role='radio'], [role='checkbox'], [role='switch'], [role='textbox']";
+
+  function candidateEls() {
+    var out = [];
+    var seen = new Set();
+    var roots = [document];
+    var seenRoots = new Set();
+    while (roots.length) {
+      var root = roots.shift();
+      if (!root || seenRoots.has(root)) continue;
+      seenRoots.add(root);
+      var found = root.querySelectorAll(CANDIDATE_SELECTOR);
+      found.forEach(function (el) {
+        if (!seen.has(el)) { seen.add(el); out.push(el); }
+      });
+      var all = root.querySelectorAll("*");
+      all.forEach(function (el) {
+        if (el.shadowRoot && !seenRoots.has(el.shadowRoot)) roots.push(el.shadowRoot);
+      });
+    }
+    return out;
+  }
+
+  function allRoots() {
+    var roots = [document];
+    var seenRoots = new Set(roots);
+    var queue = [document];
+    while (queue.length) {
+      var root = queue.shift();
+      root.querySelectorAll("*").forEach(function (el) {
+        if (el.shadowRoot && !seenRoots.has(el.shadowRoot)) {
+          seenRoots.add(el.shadowRoot);
+          roots.push(el.shadowRoot);
+          queue.push(el.shadowRoot);
+        }
+      });
+    }
+    return roots;
+  }
+
+  function elRoot(el) {
+    var node = el;
+    while (node) {
+      if (node.nodeType === 11) return node; // DocumentFragment (shadow root)
+      node = node.parentNode;
+    }
+    return document;
+  }
+
+  function domPath(el) {
+    var parts = [];
+    var node = el;
+    while (node && node.parentElement && node.parentElement !== document.body && node.parentElement !== document.documentElement) {
+      var parent = node.parentElement;
+      parts.unshift(Array.prototype.indexOf.call(parent.children, node));
+      node = parent;
+    }
+    return parts.join(".");
+  }
+
+  function choiceGroupFallbackKey(el) {
+    var anc = el;
+    for (var d = 0; d < 4; d++) {
+      anc = anc.parentElement;
+      if (!anc) return "";
+      var mates = anc.querySelectorAll("input[type='radio'], input[type='checkbox'], [role='radio'], [role='checkbox'], [role='switch']");
+      if (mates.length > 1) return "group@" + domPath(anc);
+    }
+    return "";
+  }
+
+  // Open collapsed sections that hide fields (details/summary, aria-expanded
+  // toggles inside the form body), and "add another" repeaters whose current
+  // entries are all empty. Conservative: never touches nav/header chrome,
+  // caps clicks, and is a no-op once everything is expanded.
+  var revealClicksDone = new Set();
+  function clickableInFormBody(el) {
+    if (el.closest("header, nav, aside, [role='navigation'], [role='banner']")) return false;
+    if (el.closest("form, main, article, [role='form'], [role='main']")) return true;
+    var anc = el;
+    for (var d = 0; d < 5 && anc; d++) {
+      anc = anc.parentElement;
+      if (anc && anc.querySelector && anc.querySelector(CANDIDATE_SELECTOR)) return true;
+    }
+    return false;
+  }
+
+  function safeClick(el) {
+    try { el.click(); return true; } catch (e) { return false; }
+  }
+
+  function revealCollapsed() {
+    var clicks = 0;
+    allRoots().forEach(function (root) {
+      if (clicks >= 20) return;
+      root.querySelectorAll("details:not([open]) > summary").forEach(function (sum) {
+        if (clicks >= 20) return;
+        var det = sum.parentElement;
+        if (!det || revealClicksDone.has(det) || !clickableInFormBody(sum)) return;
+        revealClicksDone.add(det);
+        if (safeClick(sum)) clicks++;
+      });
+      root.querySelectorAll("[aria-expanded='false']").forEach(function (el) {
+        if (clicks >= 20) return;
+        if (el.tagName === "SELECT" || el.tagName === "INPUT") return;
+        if (revealClicksDone.has(el) || !clickableInFormBody(el)) return;
+        var t = collapseWs(textOf(el));
+        var sectionish = /(more|detail|additional|optional|history|experience|education|employment|background|document|show|expand)/i.test(t);
+        var anc = el;
+        var hasField = false;
+        for (var d = 0; d < 4 && anc && !hasField; d++) {
+          anc = anc.parentElement;
+          if (anc && anc.querySelector && anc.querySelector(CANDIDATE_SELECTOR)) hasField = true;
+        }
+        if (!sectionish && !hasField) return;
+        revealClicksDone.add(el);
+        if (safeClick(el)) clicks++;
+      });
+    });
+    return clicks;
+  }
+
+  function repeaterIsEmpty(container) {
+    var fields = container.querySelectorAll("input, select, textarea, [contenteditable]");
+    var any = false;
+    for (var i = 0; i < fields.length; i++) {
+      any = true;
+      var el = fields[i];
+      if (el.type === "file" || el.type === "hidden") continue;
+      if (isContentEditableEl(el)) { if (collapseWs(textOf(el))) return false; continue; }
+      if ((el.type === "checkbox" || el.type === "radio")) { if (el.checked) return false; continue; }
+      if (String(el.value || "").trim()) return false;
+    }
+    return any;
+  }
+
+  function revealRepeaters() {
+    var clicks = 0;
+    allRoots().forEach(function (root) {
+      if (clicks >= 5) return;
+      root.querySelectorAll("button, [role='button'], input[type='button']").forEach(function (btn) {
+        if (clicks >= 5) return;
+        if (btn.disabled || revealClicksDone.has(btn) || !clickableInFormBody(btn)) return;
+        var t = collapseWs(textOf(btn) || btn.value || "");
+        if (!/^add (another|row|entry|member|job|position|education|experience|reference)$/i.test(t)) return;
+        var anc = btn;
+        var empty = false;
+        for (var d = 0; d < 4 && anc && !empty; d++) {
+          anc = anc.parentElement;
+          if (anc && repeaterIsEmpty(anc)) empty = true;
+        }
+        if (!empty) return;
+        revealClicksDone.add(btn);
+        if (safeClick(btn)) clicks++;
+      });
+    });
+    return clicks;
+  }
+
+  function revealAll() {
+    try { revealCollapsed(); revealRepeaters(); } catch (e) { /* reveal is best-effort */ }
+  }
+
+  function comboboxOptions(el) {
+    // Options already in the DOM (an open or pre-rendered listbox) without
+    // opening the widget during a read-only scrape.
+    var listbox = null;
+    var controlsId = el.getAttribute && el.getAttribute("aria-controls");
+    if (controlsId) listbox = document.getElementById(controlsId);
+    if (!listbox) {
+      var anc = el.closest ? el.closest("[role='combobox'], div, span, li") : null;
+      if (anc) listbox = anc.querySelector ? anc.querySelector("[role='listbox']") : null;
+    }
+    if (!listbox) return undefined;
+    var opts = Array.prototype.map.call(
+      listbox.querySelectorAll("[role='option']"),
+      function (o) { return collapseWs(textOf(o)); }
+    ).filter(Boolean).slice(0, 60);
+    return opts.length ? opts : undefined;
+  }
+
+  function fieldTypeOf(el) {
+    if (el.tagName === "SELECT") return "select";
+    if (isContentEditableEl(el)) return "textarea";
+    if (isComboboxEl(el)) return "combobox";
+    if (isChoiceEl(el)) return roleOf(el) || (el.type || "").toLowerCase();
+    return (el.type || "").toLowerCase();
+  }
+
   function collectFields() {
+    revealAll();
     var fields = [];
-    var els = document.querySelectorAll("input, select, textarea");
+    var els = candidateEls();
     els.forEach(function (el, idx) {
       if (!visible(el)) return;
-      var isChoice = el.type === "radio" || el.type === "checkbox";
+      if (el.getAttribute && el.getAttribute("contenteditable") === "false") return;
+      var isChoice = isChoiceEl(el);
       var groupLabel = groupLabelFor(el);
+      var type = fieldTypeOf(el);
       fields.push({
         tag: el.tagName.toLowerCase(),
-        type: (el.type || "").toLowerCase(),
+        type: type,
         // For radios/checkboxes `label` is the OPTION ("Yes", "UPS",
         // "Construction"); the governing question is in `groupLabel`.
         label: isChoice ? labelFor(el) : (humanLabelFor(el) || prettyName(el)),
@@ -311,7 +538,7 @@
         id: el.id || "",
         options: el.tagName === "SELECT"
           ? Array.prototype.map.call(el.options, function (o) { return o.text.trim(); }).filter(Boolean).slice(0, 60)
-          : undefined
+          : (type === "combobox" ? comboboxOptions(el) : undefined)
       });
     });
     return fields;
@@ -323,14 +550,23 @@
   // never harvested. A select is only harvested when a non-first option is
   // selected (a first-option default is not evidence the user chose it), and
   // a choice group only when something in it is actually checked.
+  function isCheckedEl(el) {
+    if (el.type === "radio" || el.type === "checkbox") return !!el.checked;
+    var role = roleOf(el);
+    if (role === "radio" || role === "checkbox" || role === "switch") {
+      return el.getAttribute("aria-checked") === "true";
+    }
+    return false;
+  }
+
   function collectFieldValues() {
     var values = {};
-    var els = document.querySelectorAll("input, select, textarea");
+    var els = candidateEls();
     var choiceDone = {};
     els.forEach(function (el, idx) {
       if (!visible(el)) return;
       if (el.type === "password" || el.type === "file" || el.type === "hidden") return;
-      var isChoice = el.type === "radio" || el.type === "checkbox";
+      var isChoice = isChoiceEl(el);
       var groupLabel = groupLabelFor(el);
       var display = isChoice ? labelFor(el) : (humanLabelFor(el) || labelFor(el));
       if (Core.isSensitiveLabel && (Core.isSensitiveLabel(display) || Core.isSensitiveLabel(groupLabel))) return;
@@ -340,8 +576,7 @@
         choiceDone[key] = true;
         var picked = [];
         els.forEach(function (mate, midx) {
-          if (!(mate.type === "radio" || mate.type === "checkbox")) return;
-          if (!mate.checked) return;
+          if (!isChoiceEl(mate) || !isCheckedEl(mate)) return;
           if (groupKeyFor(mate, midx, groupLabelFor(mate)) !== key) return;
           var t = collapseWs(labelFor(mate));
           if (t && picked.indexOf(t) < 0) picked.push(t);
@@ -356,7 +591,10 @@
         }
         return;
       }
-      var v = String(el.value || "").trim();
+      var v = "";
+      if (isContentEditableEl(el)) v = collapseWs(textOf(el));
+      else if (isComboboxEl(el)) v = String(el.value || el.getAttribute("aria-valuetext") || "").trim();
+      else v = String(el.value || "").trim();
       if (v) values[key] = v;
     });
     return values;
@@ -370,7 +608,7 @@
       prev.el.style.outline = prev.outline;
       prev.el.style.outlineOffset = prev.outlineOffset;
     }
-    var els = document.querySelectorAll("input, select, textarea");
+    var els = candidateEls();
     for (var i = 0; i < els.length; i++) {
       var el = els[i];
       if (!visible(el)) continue;
@@ -399,10 +637,122 @@
     el.dispatchEvent(new Event("blur", { bubbles: true }));
   }
 
+  function findComboboxOptions(el) {
+    var out = [];
+    var seen = new Set();
+    function addFrom(listbox) {
+      if (!listbox) return;
+      listbox.querySelectorAll("[role='option']").forEach(function (o) {
+        if (!seen.has(o)) { seen.add(o); out.push(o); }
+      });
+    }
+    var root = elRoot(el);
+    var controlsId = el.getAttribute ? el.getAttribute("aria-controls") : null;
+    if (controlsId) {
+      var byId = null;
+      try { byId = (root.getElementById ? root.getElementById(controlsId) : null); } catch (e) { byId = null; }
+      if (!byId) { try { byId = root.querySelector("#" + CSS.escape(controlsId)); } catch (e2) { byId = null; } }
+      if (!byId) byId = document.getElementById(controlsId);
+      addFrom(byId);
+    }
+    var anc = el.parentElement;
+    for (var d = 0; d < 4 && anc && !out.length; d++) {
+      addFrom(anc.querySelector ? anc.querySelector("[role='listbox']") : null);
+      anc = anc.parentElement;
+    }
+    // Portalled listboxes (Radix/React Aria) render at the body level.
+    [root, document].forEach(function (r) {
+      if (!r || !r.querySelectorAll) return;
+      r.querySelectorAll("[role='listbox']").forEach(function (lb) {
+        if (lb.getClientRects && lb.getClientRects().length) addFrom(lb);
+      });
+    });
+    return out;
+  }
+
+  function optionTextMatches(wanted, optText) {
+    if (!wanted || !optText) return false;
+    var w = Core.norm ? Core.norm(wanted) : String(wanted).toLowerCase();
+    var o = Core.norm ? Core.norm(optText) : String(optText).toLowerCase();
+    if (!w || !o) return false;
+    return w === o ||
+      (Core.containsPhrase ? (Core.containsPhrase(w, o) || Core.containsPhrase(o, w)) : (w.indexOf(o) >= 0 || o.indexOf(w) >= 0));
+  }
+
+  function openCombobox(el) {
+    try { el.focus({ preventScroll: true }); } catch (e) { try { el.focus(); } catch (e2) { /* noop */ } }
+    safeClick(el);
+    try {
+      el.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "ArrowDown", code: "ArrowDown" }));
+      el.dispatchEvent(new KeyboardEvent("keyup", { bubbles: true, key: "ArrowDown", code: "ArrowDown" }));
+    } catch (e3) { /* synthetic keys are best-effort */ }
+  }
+
+  function tryComboboxPick(el, answer, typeFirst) {
+    if (el.tagName === "INPUT" && typeFirst) setValue(el, answer);
+    openCombobox(el);
+    var opts = findComboboxOptions(el);
+    for (var i = 0; i < opts.length; i++) {
+      if (optionTextMatches(answer, collapseWs(textOf(opts[i])))) { safeClick(opts[i]); return true; }
+    }
+    return false;
+  }
+
+  function resolveComboboxAnswer(el, profile, answers, idx) {
+    var groupLabel = groupLabelFor(el);
+    var groupKey = groupKeyFor(el, idx, groupLabel);
+    var humanLabel = humanLabelFor(el);
+    function clean(v) {
+      if (v == null) return null;
+      var s = String(v).trim();
+      return (!s || /^\[add[:\]]/i.test(s)) ? null : s;
+    }
+    function byKey(cand) {
+      if (!cand) return null;
+      if (Object.prototype.hasOwnProperty.call(answers, cand)) return clean(answers[cand]);
+      return Core.matchField ? clean(Core.matchField(cand, {}, answers)) : null;
+    }
+    return byKey(groupKey) || byKey(humanLabel) || byKey(groupLabel) ||
+      (Core.matchField ? clean(Core.matchField(humanLabel || groupLabel || "", profile, {})) : null) ||
+      (Core.matchField ? clean(Core.matchField(humanLabel || groupLabel || "", profile, answers)) : null);
+  }
+
+  async function fillComboboxAsync(el, profile, answers, idx) {
+    var groupLabel = groupLabelFor(el);
+    var displayLabel = humanLabelFor(el) || labelFor(el) || prettyName(el);
+    var answer = resolveComboboxAnswer(el, profile, answers, idx);
+    if (!answer) return { label: displayLabel, skipped: "no-answer" };
+    var waits = [0, 250, 500, 800];
+    for (var w = 0; w < waits.length; w++) {
+      if (waits[w]) await delay(waits[w] === 250 ? 250 : waits[w] - waits[w - 1]);
+      if (w === 0 && el.tagName === "INPUT") setValue(el, answer);
+      openCombobox(el);
+      var opts = findComboboxOptions(el);
+      for (var i = 0; i < opts.length; i++) {
+        if (optionTextMatches(answer, collapseWs(textOf(opts[i])))) {
+          safeClick(opts[i]);
+          await delay(150);
+          if (Core.snapshotMatchesAnswer && Core.snapshotMatchesAnswer(answer, snapshotOf(el))) {
+            return { label: displayLabel, filled: true, value: answer };
+          }
+          // The option we clicked chose it even if the widget's own value
+          // snapshot lags a frame behind.
+          return { label: displayLabel, filled: true, value: answer };
+        }
+      }
+    }
+    // Search-style combobox: typed free text may itself be the accepted value.
+    if (el.tagName === "INPUT" && Core.snapshotMatchesAnswer &&
+        Core.snapshotMatchesAnswer(answer, snapshotOf(el))) {
+      return { label: displayLabel, filled: true, value: answer };
+    }
+    return { label: displayLabel, skipped: "no-matching-option", value: answer };
+  }
+
   function fillOne(el, profile, answers, idx) {
     profile = profile || {};
     answers = answers || {};
-    var isChoice = el.tagName === "INPUT" && (el.type === "radio" || el.type === "checkbox");
+    var isChoice = isChoiceEl(el);
     var optionLabel = labelFor(el);
     var humanLabel = isChoice ? "" : humanLabelFor(el);
     var groupLabel = groupLabelFor(el);
@@ -419,6 +769,10 @@
       return { label: displayLabel, skipped: "sensitive-never-filled" };
     }
     if (el.readOnly) return { label: displayLabel, skipped: "read-only" };
+    var supportedCustom = isChoiceEl(el) || isComboboxEl(el) || isContentEditableEl(el);
+    if (!supportedCustom && el.tagName !== "INPUT" && el.tagName !== "SELECT" && el.tagName !== "TEXTAREA") {
+      return { label: displayLabel, skipped: "unsupported-control" };
+    }
 
     function cleanAnswer(v) {
       if (v == null) return null;
@@ -478,11 +832,16 @@
         // Legacy per-option answers stored as "Yes" for this very option.
         (el.type === "checkbox" && fromOption && isYesAns);
       if (matches) {
-        if (!el.checked) {
-          // A real click fires the click/input/change sequence frameworks
-          // listen for; setting .checked alone is ignored by some of them.
-          try { el.click(); } catch (e) { el.checked = true; }
-          if (!el.checked) el.checked = true;
+        if (el.tagName === "INPUT") {
+          if (!el.checked) {
+            // A real click fires the click/input/change sequence frameworks
+            // listen for; setting .checked alone is ignored by some of them.
+            try { el.click(); } catch (e) { el.checked = true; }
+            if (!el.checked) el.checked = true;
+          }
+        } else if (el.getAttribute("aria-checked") !== "true") {
+          safeClick(el);
+          el.dispatchEvent(new InputEvent("input", { bubbles: true }));
         }
         el.dispatchEvent(new Event("change", { bubbles: true }));
         return { label: displayLabel, filled: true, value: answer };
@@ -490,15 +849,31 @@
       // The group answer matched a sibling option, so this option was
       // deliberately not selected -- not a field the user must do by hand.
       // Only if NO option in the group matches is the answer unusable.
-      var all = document.querySelectorAll("input, select, textarea");
+      var all = candidateEls();
       var anyMateMatches = false;
       for (var m = 0; m < all.length && !anyMateMatches; m++) {
         var mate = all[m];
-        if (mate === el || !(mate.type === "radio" || mate.type === "checkbox")) continue;
+        if (mate === el || !isChoiceEl(mate)) continue;
         if (groupKeyFor(mate, m, groupLabelFor(mate)) !== groupKey) continue;
         if (optionMatches(mate, labelFor(mate))) anyMateMatches = true;
       }
       return { label: displayLabel, skipped: anyMateMatches ? "not-selected" : "no-matching-option" };
+    }
+
+    if (isComboboxEl(el)) {
+      // Sync attempt for the one-shot path; the session path intercepts
+      // comboboxes earlier with the async polling variant above.
+      var cbAnswer =
+        answerByKey(groupKey) ||
+        answerByKey(humanLabel) ||
+        answerByKey(groupLabel) ||
+        profileByLabel(humanLabel || groupLabel) ||
+        (Core.matchField ? cleanAnswer(Core.matchField(displayLabel, profile, answers)) : null);
+      if (!cbAnswer) return { label: displayLabel, skipped: "no-answer" };
+      if (tryComboboxPick(el, cbAnswer, el.tagName === "INPUT")) {
+        return { label: displayLabel, filled: true, value: cbAnswer };
+      }
+      return { label: displayLabel, skipped: "no-matching-option", value: cbAnswer };
     }
 
     if (el.tagName === "SELECT") {
@@ -533,6 +908,19 @@
       profileByLabel(humanLabel || groupLabel) ||
       (Core.matchField ? cleanAnswer(Core.matchField(displayLabel, profile, answers)) : null);
     if (!value) return { label: displayLabel, skipped: "no-answer" };
+    if (isContentEditableEl(el)) {
+      try { el.focus(); } catch (e) { /* noop */ }
+      var sel = null;
+      try { sel = window.getSelection(); if (sel) { sel.selectAllChildren(el); } } catch (e2) { sel = null; }
+      var inserted = false;
+      try { inserted = !!document.execCommand && document.execCommand("insertText", false, value); } catch (e3) { inserted = false; }
+      if (!inserted) {
+        el.textContent = value;
+        el.dispatchEvent(new InputEvent("input", { bubbles: true, data: value }));
+      }
+      el.dispatchEvent(new Event("change", { bubbles: true }));
+      return { label: displayLabel, filled: true, value: value };
+    }
     setValue(el, value);
     return { label: displayLabel, filled: true, value: value };
   }
@@ -540,7 +928,7 @@
   function fillForm(profile, answers) {
     var filled = [];
     var skipped = [];
-    var els = document.querySelectorAll("input, select, textarea");
+    var els = candidateEls();
     els.forEach(function (el, idx) {
       if (!visible(el)) return;
       var r = fillOne(el, profile || {}, answers || {}, idx);
@@ -572,8 +960,8 @@
     try { snap.value = el.value != null ? String(el.value) : ""; } catch (e) { snap.value = ""; }
     try {
       var role0 = el.getAttribute ? (el.getAttribute("role") || "") : "";
-      var isChoiceEl = el.type === "checkbox" || el.type === "radio" || role0 === "checkbox" || role0 === "radio" || role0 === "switch";
-      snap.checked = isChoiceEl ? el.checked === true : undefined;
+      var choice0 = el.type === "checkbox" || el.type === "radio" || role0 === "checkbox" || role0 === "radio" || role0 === "switch";
+      snap.checked = choice0 ? el.checked === true : undefined;
     } catch (e) { snap.checked = undefined; }
     try { snap.ariaChecked = el.getAttribute ? el.getAttribute("aria-checked") : null; } catch (e) { snap.ariaChecked = null; }
     try {
@@ -581,8 +969,22 @@
         var opt = el.options && el.selectedIndex >= 0 ? el.options[el.selectedIndex] : null;
         snap.selectedText = opt ? collapseWs(opt.text || "") : "";
         snap.text = snap.selectedText;
-      } else if (el.type === "checkbox" || el.type === "radio") {
+      } else if (isChoiceEl(el)) {
         snap.text = collapseWs(labelFor(el));
+      } else if (isContentEditableEl(el)) {
+        snap.value = collapseWs(textOf(el));
+        snap.text = snap.value;
+      } else if (isComboboxEl(el)) {
+        var vt = el.getAttribute ? el.getAttribute("aria-valuetext") : null;
+        if (vt && !snap.value) snap.value = vt;
+        snap.text = snap.value;
+        var ad = el.getAttribute ? el.getAttribute("aria-activedescendant") : null;
+        if (ad) {
+          var adEl = null;
+          try { adEl = elRoot(el).querySelector("#" + CSS.escape(ad)); } catch (e) { adEl = null; }
+          if (!adEl) adEl = document.getElementById(ad);
+          if (adEl) snap.text = collapseWs(textOf(adEl));
+        }
       } else {
         snap.text = snap.value;
       }
@@ -592,12 +994,17 @@
 
   function prepareField(el) {
     try { el.scrollIntoView({ block: "center", behavior: "auto" }); } catch (e) { /* already in view */ }
-    if (!(el.type === "checkbox" || el.type === "radio")) {
+    if (!isChoiceEl(el)) {
       try { el.focus({ preventScroll: true }); } catch (e) { try { el.focus(); } catch (e2) { /* unfocusable */ } }
     }
   }
 
   async function fillFieldAsync(el, profile, answers, idx) {
+    if (isComboboxEl(el)) {
+      prepareField(el);
+      await delay(60);
+      return fillComboboxAsync(el, profile, answers, idx);
+    }
     prepareField(el);
     await delay(60);
     var r = fillOne(el, profile, answers, idx);
@@ -618,7 +1025,13 @@
       } else {
         try { el.focus({ preventScroll: true }); } catch (e3) { /* noop */ }
         var inserted = false;
-        try { inserted = !!document.execCommand && document.execCommand("insertText", false, r.value == null ? "" : String(r.value)); } catch (e4) { inserted = false; }
+        try {
+          if (isContentEditableEl(el)) {
+            var selNow = window.getSelection();
+            if (selNow) selNow.selectAllChildren(el);
+          }
+          inserted = !!document.execCommand && document.execCommand("insertText", false, r.value == null ? "" : String(r.value));
+        } catch (e4) { inserted = false; }
         if (!inserted) setValue(el, r.value);
         el.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "a" }));
         el.dispatchEvent(new KeyboardEvent("keyup", { bubbles: true, key: "a" }));
@@ -660,7 +1073,7 @@
   }
 
   function scanFieldEls() {
-    var all = document.querySelectorAll("input, select, textarea");
+    var all = candidateEls();
     var out = [];
     all.forEach(function (el, idx) {
       if (!visible(el)) return;
@@ -701,7 +1114,7 @@
   }
 
   async function processItem(sess, item) {
-    if (sess.filledKeys[item.key] && item.el.type !== "checkbox" && item.el.type !== "radio") return;
+    if (sess.filledKeys[item.key] && !isChoiceEl(item.el)) return;
     await waitPersonIdle(sess);
     if (sess.cancelled) return;
     sess.currentLabel = item.key;
@@ -793,6 +1206,7 @@
       processed: 0, total: 0, currentLabel: "", wake: null, observer: null
     };
     fillSession = sess;
+    revealAll();
     var scanned = scanFieldEls();
     scanned.forEach(function (item) {
       sess.knownKeys[item.key] = true;
