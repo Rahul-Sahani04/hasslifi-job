@@ -464,4 +464,38 @@ assert.strictEqual(Core.snapshotMatchesAnswer("IT/Tech", { ariaChecked: "false",
 assert.strictEqual(Core.snapshotMatchesAnswer("", { value: "x" }), false);
 assert.strictEqual(Core.snapshotMatchesAnswer("x", null), false);
 
+// Phrase-safe saved-answer matching: short saved keys like "no" or "work"
+// must not hijack unrelated questions on new sites, while autocomplete hints
+// match standard fields regardless of label text.
+assert.strictEqual(
+  Core.matchField("Do you have a portfolio?", {}, { no: "No", work: "5 years" }),
+  null
+);
+assert.strictEqual(
+  Core.matchField("Unlabeled field", profile, {}, { autocomplete: "given-name" }),
+  "Ada"
+);
+assert.strictEqual(
+  Core.matchField("Unlabeled field", profile, {}, { autocomplete: "section-main email" }),
+  "ada@example.com"
+);
+assert.strictEqual(
+  Core.matchField("Aadhaar number", profile, {}, { autocomplete: "email" }),
+  null
+);
+
+// Input constraint formatting (date, month, number, maxLength) and prompt hints.
+assert.strictEqual(Core.formatValueForInput("05/15/2026", { inputType: "date" }), "2026-05-15");
+assert.strictEqual(Core.formatValueForInput("2026-05-15", { inputType: "month" }), "2026-05");
+assert.strictEqual(Core.formatValueForInput("05/2026", { inputType: "month" }), "2026-05");
+assert.strictEqual(Core.formatValueForInput("$120,000/yr", { inputType: "number" }), "120000");
+assert.strictEqual(Core.formatValueForInput("abcdef", { inputType: "text", maxLength: 3 }), "abc");
+
+const hintMsgs = Core.answersMessages(
+  { profile: {}, resumeText: "", job: {} },
+  [{ id: "start", type: "date", question: "Start date", placeholder: "YYYY-MM-DD", autocomplete: "bday" }]
+);
+assert.ok(hintMsgs[1].content.indexOf("placeholder: YYYY-MM-DD") >= 0);
+assert.ok(hintMsgs[1].content.indexOf("autocomplete: bday") >= 0);
+
 console.log("core.test.js: all passed");

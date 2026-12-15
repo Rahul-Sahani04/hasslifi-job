@@ -352,6 +352,7 @@ if (chrome.runtime && chrome.runtime.onMessage) {
       if (msg.type === "REZI_FILL_PROGRESS" && fillRunHandlers.onProgress) fillRunHandlers.onProgress(msg, senderFrameId);
       else if (msg.type === "REZI_NEW_FIELDS" && fillRunHandlers.onNewFields) fillRunHandlers.onNewFields(msg, senderFrameId);
       else if (msg.type === "REZI_FILL_RESULT" && fillRunHandlers.onResult) fillRunHandlers.onResult(msg, senderFrameId);
+      else if (msg.type === "REZI_FILL_CANCELLED" && fillRunHandlers.onCancelled) fillRunHandlers.onCancelled(msg, senderFrameId);
     } catch (e) { /* a bad progress message must not kill the session */ }
   });
 }
@@ -1311,6 +1312,10 @@ function buildQuestionUnits(fields) {
       groupLabel: f.groupLabel || "",
       question: question,
       context: f.context && f.context !== question ? f.context : "",
+      autocomplete: f.autocomplete || "",
+      placeholder: f.placeholder || "",
+      pattern: f.pattern || "",
+      maxLength: f.maxLength,
       options: f.options || undefined
     });
   });
@@ -1724,6 +1729,7 @@ function fillCurrentStepOnce(initialAnswers) {
   var newUnitsTimer = null;
   var llmPending = 0;
   var sessionDone = false;
+  var userCancelled = false;
   var frameResults = {};
   var resultResolvers = {};
 
@@ -1808,7 +1814,7 @@ function fillCurrentStepOnce(initialAnswers) {
     return new Promise(function (resolve) {
       var deadline = Date.now() + 150000;
       (function poll() {
-        if (sessionDone) return resolve();
+        if (sessionDone || userCancelled) return resolve();
         if (!llmPending && !pendingNewUnits.length && Date.now() - lastNewAt > 2500) return resolve();
         if (Date.now() > deadline) return resolve();
         setTimeout(poll, 400);
@@ -1874,7 +1880,13 @@ function fillCurrentStepOnce(initialAnswers) {
             (msg.current ? " — " + msg.current : ""));
         },
         onNewFields: onNewFields,
-        onResult: onResult
+        onResult: onResult,
+        onCancelled: function () {
+          userCancelled = true;
+          sessionFrameIds.forEach(function (fid) {
+            frameMessage(tab, fid, { type: "CANCEL_FILL_SESSION", sessionId: sessionId }).catch(function () { return null; });
+          });
+        }
       };
       return Promise.all(sessionFrameIds.map(function (fid) {
         return frameMessage(tab, fid, {
@@ -1939,6 +1951,7 @@ function fillCurrentStepOnce(initialAnswers) {
       var ua = unansweredUnits(lastUnits, answers, gatherProfile());
       return {
         merged: merged, answers: answers, tab: tab,
+        cancelled: userCancelled,
         note: noteParts.join(" "), unanswered: ua.units.length
       };
     })
@@ -2000,6 +2013,10 @@ function runFillFlow() {
           (res.merged.filled || []).forEach(function (x) { allMerged.filled.push(x); });
           (res.merged.skipped || []).forEach(function (x) { allMerged.skipped.push(x); });
           if (res.note) notes.push(res.note);
+          if (res.cancelled) {
+            notes.push("Fill stopped.");
+            return res;
+          }
           if (!autoAdvanceEnabled()) return res;
           if (res.unanswered > 0) {
             notes.push("Auto-advance stopped: " + res.unanswered + " field(s) still need your answer.");

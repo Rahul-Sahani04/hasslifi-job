@@ -142,19 +142,46 @@
     return t;
   }
 
+  function findByIdInRoot(el, id) {
+    if (!id) return null;
+    var root = elRoot(el);
+    if (root && root !== document) {
+      if (root.getElementById) {
+        var rEl = root.getElementById(id);
+        if (rEl) return rEl;
+      }
+      try {
+        var qEl = root.querySelector("#" + CSS.escape(id));
+        if (qEl) return qEl;
+      } catch (e) { /* noop */ }
+    }
+    return document.getElementById(id);
+  }
+
+  function findLabelForId(el, id) {
+    if (!id) return null;
+    var sel = 'label[for="' + CSS.escape(id) + '"]';
+    var root = elRoot(el);
+    if (root && root !== document && root.querySelector) {
+      var rLab = root.querySelector(sel);
+      if (rLab) return rLab;
+    }
+    return document.querySelector(sel);
+  }
+
   // Original label behaviour: for checkboxes/radios this is the OPTION text
   // (the wrapping <label>), for other inputs the associated label if any.
   function labelFor(el) {
     var aria = el.getAttribute("aria-labelledby");
     if (aria) {
       var parts = aria.split(/\s+/).map(function (id) {
-        var n = document.getElementById(id);
+        var n = findByIdInRoot(el, id);
         return n ? textOf(n) : "";
       }).filter(Boolean);
       if (parts.length) return parts.join(" ");
     }
     if (el.id) {
-      var lab = document.querySelector('label[for="' + CSS.escape(el.id) + '"]');
+      var lab = findLabelForId(el, el.id);
       if (lab) return textOf(lab);
     }
     var wrap = el.closest("label");
@@ -226,13 +253,13 @@
   function humanLabelFor(el) {
     var ariaLabel = plausibleText(el.getAttribute("aria-label") || "");
     if (ariaLabel) return ariaLabel;
-    var byFor = el.id ? document.querySelector('label[for="' + CSS.escape(el.id) + '"]') : null;
+    var byFor = el.id ? findLabelForId(el, el.id) : null;
     var forText = byFor ? plausibleText(textOf(byFor)) : "";
     if (forText) return forText;
     var aria = el.getAttribute("aria-labelledby");
     if (aria) {
       var parts = aria.split(/\s+/).map(function (id) {
-        var n = document.getElementById(id);
+        var n = findByIdInRoot(el, id);
         return n ? plausibleText(textOf(n)) : "";
       }).filter(Boolean);
       if (parts.length) return parts.join(" ");
@@ -263,7 +290,8 @@
   }
 
   function sameNameInputs(el) {
-    var all = document.querySelectorAll("input, select, textarea");
+    var root = elRoot(el);
+    var all = (root && root.querySelectorAll) ? root.querySelectorAll("input, select, textarea") : document.querySelectorAll("input, select, textarea");
     var out = [];
     for (var i = 0; i < all.length; i++) {
       if (all[i].name && all[i].name === el.name) out.push(all[i]);
@@ -288,7 +316,8 @@
       // so the group's options still read as one question.
       var shared = choiceGroupFallbackKey(el);
       if (shared) return shared;
-      return "__group_" + idx;
+      var cPath = domPath(el);
+      return cPath ? "group@" + cPath : ("__group_" + idx);
     }
     if (el.name) {
       var same = sameNameInputs(el);
@@ -298,7 +327,8 @@
     if (el.id) return el.id;
     var human = humanLabelFor(el);
     if (human) return human;
-    return "__field_" + idx;
+    var fPath = domPath(el);
+    return fPath ? "dom:" + fPath : ("__field_" + idx);
   }
 
   function visible(el) {
@@ -321,7 +351,9 @@
   }
 
   function isComboboxEl(el) {
-    return !!el && roleOf(el) === "combobox" && el.tagName !== "SELECT";
+    if (!el || el.tagName === "SELECT") return false;
+    if (roleOf(el) === "combobox") return true;
+    return !!(el.getAttribute && el.getAttribute("aria-haspopup") === "listbox");
   }
 
   function isContentEditableEl(el) {
@@ -329,7 +361,7 @@
   }
 
   var CANDIDATE_SELECTOR = "input, select, textarea, [contenteditable='true'], [contenteditable='plaintext-only'], [contenteditable=''], " +
-    "[role='combobox'], [role='radio'], [role='checkbox'], [role='switch'], [role='textbox']";
+    "[role='combobox'], [aria-haspopup='listbox'], [role='radio'], [role='checkbox'], [role='switch'], [role='textbox']";
 
   function candidateEls() {
     var out = [];
@@ -349,7 +381,16 @@
         if (el.shadowRoot && !seenRoots.has(el.shadowRoot)) roots.push(el.shadowRoot);
       });
     }
-    return out;
+    // Deduplicate wrapper controls (e.g. <div role="combobox"><input ...></div>)
+    // so we interact with the inner native input instead of double-filling both.
+    return out.filter(function (el) {
+      if (el.tagName === "INPUT" || el.tagName === "SELECT" || el.tagName === "TEXTAREA") return true;
+      if (isComboboxEl(el)) {
+        var inner = el.querySelector && el.querySelector("input, select");
+        if (inner && seen.has(inner)) return false;
+      }
+      return true;
+    });
   }
 
   function allRoots() {
@@ -497,9 +538,9 @@
     // opening the widget during a read-only scrape.
     var listbox = null;
     var controlsId = el.getAttribute && el.getAttribute("aria-controls");
-    if (controlsId) listbox = document.getElementById(controlsId);
+    if (controlsId) listbox = findByIdInRoot(el, controlsId);
     if (!listbox) {
-      var anc = el.closest ? el.closest("[role='combobox'], div, span, li") : null;
+      var anc = el.closest ? el.closest("[role='combobox'], [aria-haspopup='listbox'], div, span, li") : null;
       if (anc) listbox = anc.querySelector ? anc.querySelector("[role='listbox']") : null;
     }
     if (!listbox) return undefined;
@@ -539,6 +580,10 @@
         context: contextFor(el),
         name: el.name || "",
         id: el.id || "",
+        autocomplete: (el.getAttribute && el.getAttribute("autocomplete")) || "",
+        placeholder: (el.getAttribute && el.getAttribute("placeholder")) || "",
+        pattern: (el.getAttribute && el.getAttribute("pattern")) || "",
+        maxLength: (el.maxLength && el.maxLength > 0 && el.maxLength < 500) ? el.maxLength : undefined,
         options: el.tagName === "SELECT"
           ? Array.prototype.map.call(el.options, function (o) { return o.text.trim(); }).filter(Boolean).slice(0, 60)
           : (type === "combobox" ? comboboxOptions(el) : undefined)
@@ -645,19 +690,15 @@
     var seen = new Set();
     function addFrom(listbox) {
       if (!listbox) return;
-      listbox.querySelectorAll("[role='option']").forEach(function (o) {
+      var items = listbox.querySelectorAll("[role='option']");
+      if (!items.length) items = listbox.querySelectorAll("[role='menuitem'], li[data-value], .select__option");
+      items.forEach(function (o) {
         if (!seen.has(o)) { seen.add(o); out.push(o); }
       });
     }
     var root = elRoot(el);
     var controlsId = el.getAttribute ? el.getAttribute("aria-controls") : null;
-    if (controlsId) {
-      var byId = null;
-      try { byId = (root.getElementById ? root.getElementById(controlsId) : null); } catch (e) { byId = null; }
-      if (!byId) { try { byId = root.querySelector("#" + CSS.escape(controlsId)); } catch (e2) { byId = null; } }
-      if (!byId) byId = document.getElementById(controlsId);
-      addFrom(byId);
-    }
+    if (controlsId) addFrom(findByIdInRoot(el, controlsId));
     var anc = el.parentElement;
     for (var d = 0; d < 4 && anc && !out.length; d++) {
       addFrom(anc.querySelector ? anc.querySelector("[role='listbox']") : null);
@@ -684,6 +725,10 @@
 
   function openCombobox(el) {
     try { el.focus({ preventScroll: true }); } catch (e) { try { el.focus(); } catch (e2) { /* noop */ } }
+    try {
+      el.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true }));
+      el.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+    } catch (e0) { /* noop */ }
     safeClick(el);
     try {
       el.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "ArrowDown", code: "ArrowDown" }));
@@ -720,27 +765,54 @@
       (Core.matchField ? clean(Core.matchField(humanLabel || groupLabel || "", profile, answers)) : null);
   }
 
-  async function fillComboboxAsync(el, profile, answers, idx) {
-    var groupLabel = groupLabelFor(el);
+  async function fillComboboxAsync(el, profile, answers, idx, isCancelled) {
     var displayLabel = humanLabelFor(el) || labelFor(el) || prettyName(el);
     var answer = resolveComboboxAnswer(el, profile, answers, idx);
     if (!answer) return { label: displayLabel, skipped: "no-answer" };
-    var waits = [0, 250, 500, 800];
+    var waits = [0, 250, 250, 400, 500];
+    var typedInner = false;
     for (var w = 0; w < waits.length; w++) {
-      if (waits[w]) await delay(waits[w] === 250 ? 250 : waits[w] - waits[w - 1]);
+      if (isCancelled && isCancelled()) return { label: displayLabel, skipped: "cancelled" };
+      if (waits[w]) await delay(waits[w]);
+      if (isCancelled && isCancelled()) return { label: displayLabel, skipped: "cancelled" };
       if (w === 0 && el.tagName === "INPUT") setValue(el, answer);
       openCombobox(el);
+      if (!typedInner && el.tagName !== "INPUT") {
+        var searchIn = el.querySelector ? el.querySelector("input") : null;
+        if (!searchIn) {
+          var cid = el.getAttribute && el.getAttribute("aria-controls");
+          var lb = cid ? findByIdInRoot(el, cid) : null;
+          if (lb && lb.querySelector) searchIn = lb.querySelector("input");
+        }
+        if (searchIn && visible(searchIn)) {
+          setValue(searchIn, answer);
+          typedInner = true;
+          await delay(150);
+          if (isCancelled && isCancelled()) return { label: displayLabel, skipped: "cancelled" };
+        }
+      }
       var opts = findComboboxOptions(el);
       for (var i = 0; i < opts.length; i++) {
+        if (isCancelled && isCancelled()) return { label: displayLabel, skipped: "cancelled" };
         if (optionTextMatches(answer, collapseWs(textOf(opts[i])))) {
+          try {
+            opts[i].dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true }));
+            opts[i].dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+          } catch (e0) { /* noop */ }
           safeClick(opts[i]);
           await delay(150);
-          if (Core.snapshotMatchesAnswer && Core.snapshotMatchesAnswer(answer, snapshotOf(el))) {
+          var snap = snapshotOf(el);
+          if (Core.snapshotMatchesAnswer && Core.snapshotMatchesAnswer(answer, snap)) {
             return { label: displayLabel, filled: true, value: answer };
           }
-          // The option we clicked chose it even if the widget's own value
-          // snapshot lags a frame behind.
-          return { label: displayLabel, filled: true, value: answer };
+          // For button/div triggers whose own text reflects the chosen option.
+          if (optionTextMatches(answer, collapseWs(textOf(el)))) {
+            return { label: displayLabel, filled: true, value: answer };
+          }
+          // If the listbox closed after clicking the matched option, accept it.
+          if (!findComboboxOptions(el).length) {
+            return { label: displayLabel, filled: true, value: answer };
+          }
         }
       }
     }
@@ -792,11 +864,17 @@
       return Core.matchField ? cleanAnswer(Core.matchField(candidate, {}, answers)) : null;
     }
 
+    var fieldHints = {
+      autocomplete: (el.getAttribute && el.getAttribute("autocomplete")) || "",
+      inputType: fieldTypeOf(el),
+      maxLength: el.maxLength
+    };
+
     // Profile-only lookup: profile regex rules applied to a question/label
     // (e.g. a "sponsorship?" groupLabel -> profile.sponsorship).
     function profileByLabel(candidate) {
       if (!candidate || !Core.matchField) return null;
-      return cleanAnswer(Core.matchField(candidate, profile, {}));
+      return cleanAnswer(Core.matchField(candidate, profile, {}, fieldHints));
     }
 
     if (isChoice) {
@@ -909,7 +987,9 @@
       answerByKey(humanLabel) ||
       answerByKey(groupLabel) ||
       profileByLabel(humanLabel || groupLabel) ||
-      (Core.matchField ? cleanAnswer(Core.matchField(displayLabel, profile, answers)) : null);
+      (Core.matchField ? cleanAnswer(Core.matchField(displayLabel, profile, answers, fieldHints)) : null);
+    if (!value) return { label: displayLabel, skipped: "no-answer" };
+    if (Core.formatValueForInput) value = Core.formatValueForInput(value, fieldHints);
     if (!value) return { label: displayLabel, skipped: "no-answer" };
     if (isContentEditableEl(el)) {
       try { el.focus(); } catch (e) { /* noop */ }
@@ -1002,14 +1082,17 @@
     }
   }
 
-  async function fillFieldAsync(el, profile, answers, idx, key) {
+  async function fillFieldAsync(el, profile, answers, idx, key, isCancelled) {
+    if (isCancelled && isCancelled()) return { label: key, skipped: "cancelled" };
     if (isComboboxEl(el)) {
       prepareField(el);
       await delay(60);
-      return fillComboboxAsync(el, profile, answers, idx);
+      if (isCancelled && isCancelled()) return { label: key, skipped: "cancelled" };
+      return fillComboboxAsync(el, profile, answers, idx, isCancelled);
     }
     prepareField(el);
     await delay(60);
+    if (isCancelled && isCancelled()) return { label: key, skipped: "cancelled" };
     var r = fillOne(el, profile, answers, idx);
     if (!r.filled) return r;
     // Read back: did the value actually stick? Frameworks sometimes revert a
@@ -1018,6 +1101,7 @@
     // even though its detached value trivially matches.
     for (var attempt = 0; attempt < 4; attempt++) {
       await delay(110);
+      if (isCancelled && isCancelled()) return { label: r.label, skipped: "cancelled" };
       if (el.isConnected && Core.snapshotMatchesAnswer && Core.snapshotMatchesAnswer(r.value, snapshotOf(el))) return r;
     }
     try {
@@ -1041,6 +1125,8 @@
             if (isContentEditableEl(el)) {
               var selNow = window.getSelection();
               if (selNow) selNow.selectAllChildren(el);
+            } else if (el.select) {
+              el.select();
             }
             inserted = !!document.execCommand && document.execCommand("insertText", false, r.value == null ? "" : String(r.value));
           } catch (e4) { inserted = false; }
@@ -1070,7 +1156,8 @@
         stop.type = "button";
         stop.textContent = "Stop";
         stop.style.cssText = "background:#fff;color:#1f4fd6;border:0;border-radius:999px;padding:4px 10px;font:700 12px system-ui,sans-serif;cursor:pointer";
-        stop.addEventListener("click", function () { cancelFillSession("stopped"); });
+        stop.addEventListener("pointerdown", function (e) { e.stopPropagation(); });
+        stop.addEventListener("click", function (e) { e.stopPropagation(); cancelFillSession("stopped"); });
         hudEl.appendChild(stop);
         document.documentElement.appendChild(hudEl);
       }
@@ -1137,17 +1224,20 @@
       sessionProgress(sess);
       return;
     }
+    if (!isChoiceEl(item.el) && (sess.attempts[item.key] || 0) >= 2) return;
     if (sess.filledKeys[item.key] && !isChoiceEl(item.el) &&
         sess.filledEls && sess.filledEls[item.key] === item.el) return;
     await waitPersonIdle(sess);
     if (sess.cancelled) return;
+    if (!isChoiceEl(item.el)) sess.attempts[item.key] = (sess.attempts[item.key] || 0) + 1;
     sess.currentLabel = item.key;
     var r;
     try {
-      r = await fillFieldAsync(item.el, sess.profile, sess.answers, item.idx, item.key);
+      r = await fillFieldAsync(item.el, sess.profile, sess.answers, item.idx, item.key, function () { return sess.cancelled; });
     } catch (e) {
       r = { label: item.key, skipped: "error" };
     }
+    if (sess.cancelled) return;
     sess.processed++;
     if (r.filled) {
       var alreadyFilled = !!sess.filledKeys[item.key];
@@ -1156,6 +1246,9 @@
       sess.filledEls[item.key] = item.el;
       if (sess.retryKeys[item.key]) delete sess.retryKeys[item.key];
       if (!alreadyFilled) sess.filled.push(r.label || item.key);
+      if (isChoiceEl(item.el) || item.el.tagName === "SELECT" || isComboboxEl(item.el)) {
+        scanForNew(sess, false);
+      }
     } else if (RETRYABLE[r.skipped]) {
       sess.retryKeys[item.key] = { label: r.label || item.key, reason: r.skipped };
     } else {
@@ -1173,14 +1266,19 @@
     scanned.forEach(function (item) {
       var isNew = !sess.knownKeys[item.key];
       var elChanged = !isNew && sess.elByKey[item.key] && sess.elByKey[item.key] !== item.el;
-      if (isNew || elChanged) {
+      if (isNew) {
         sess.elByKey[item.key] = item.el;
-        if (isNew) {
-          sess.knownKeys[item.key] = true;
-          fresh.push(item);
-        } else {
-          // Same question, new DOM node (framework remounted the field):
-          // refill the replacement even if the old node was already filled.
+        sess.knownKeys[item.key] = true;
+        fresh.push(item);
+      } else if (elChanged) {
+        sess.elByKey[item.key] = item.el;
+        // Same question, new DOM node (framework remounted the field):
+        // refill only if we haven't already hit the per-key attempt/remount cap,
+        // so a framework that remounts on every failed fill cannot loop forever.
+        var remountCount = (sess.remounts[item.key] || 0) + 1;
+        var attemptCount = sess.attempts[item.key] || 0;
+        if (remountCount <= 2 && attemptCount < 2) {
+          sess.remounts[item.key] = remountCount;
           replaced.push(item);
         }
       }
@@ -1242,6 +1340,7 @@
       cancelled: false, ending: false,
       filled: [], skipped: [], queue: [],
       filledKeys: {}, retryKeys: {}, knownKeys: {}, elByKey: {}, filledEls: {},
+      attempts: {}, remounts: {},
       processed: 0, total: 0, currentLabel: "", wake: null, observer: null
     };
     fillSession = sess;
@@ -1254,14 +1353,42 @@
     });
     sess.total = sess.queue.length;
     try {
-      sess.observer = new MutationObserver(function () {
-        if (sess !== fillSession) return;
+      var obsTargets = new Set();
+      var obsOpts = {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ["hidden", "disabled", "aria-hidden"]
+      };
+      sess.observer = new MutationObserver(function (mutations) {
+        if (sess !== fillSession || sess.cancelled) return;
+        // Ignore mutations confined to our own floating HUD.
+        var onlyHud = hudEl && mutations.every(function (m) {
+          return m.target === hudEl || hudEl.contains(m.target);
+        });
+        if (onlyHud) return;
         clearTimeout(sess._obsTimer);
         sess._obsTimer = setTimeout(function () {
-          if (sess === fillSession && !sess.cancelled) { scanForNew(sess, false); wakeSession(sess); }
+          if (sess === fillSession && !sess.cancelled) {
+            allRoots().forEach(function (r) {
+              var target = r === document ? document.body : r;
+              if (target && !obsTargets.has(target)) {
+                obsTargets.add(target);
+                try { sess.observer.observe(target, obsOpts); } catch (e0) { /* noop */ }
+              }
+            });
+            scanForNew(sess, false);
+            wakeSession(sess);
+          }
         }, 350);
       });
-      if (document.body) sess.observer.observe(document.body, { childList: true, subtree: true });
+      allRoots().forEach(function (r) {
+        var target = r === document ? document.body : r;
+        if (target && !obsTargets.has(target)) {
+          obsTargets.add(target);
+          sess.observer.observe(target, obsOpts);
+        }
+      });
     } catch (e) { sess.observer = null; }
     sess.done = runFillSession(sess);
     return sess;
@@ -1272,6 +1399,12 @@
     if (!sess) return;
     sess.cancelled = true;
     sess.ending = true;
+    if (sess.observer) { try { sess.observer.disconnect(); } catch (e) { /* noop */ } sess.observer = null; }
+    clearTimeout(sess._obsTimer);
+    hideHud();
+    if (reason === "stopped") {
+      sendPanelMsg({ type: "REZI_FILL_CANCELLED", sessionId: sess.id, reason: reason });
+    }
     wakeSession(sess);
   }
 
@@ -1382,6 +1515,7 @@
       var enqueued = 0;
       scanFieldEls().forEach(function (item) {
         if (sessMore.filledKeys[item.key]) return;
+        if (!isChoiceEl(item.el) && (sessMore.attempts[item.key] || 0) >= 2) return;
         var isNew = !sessMore.knownKeys[item.key];
         if (isNew || sessMore.retryKeys[item.key] || (wantKeys && wantKeys[item.key])) {
           sessMore.knownKeys[item.key] = true;
