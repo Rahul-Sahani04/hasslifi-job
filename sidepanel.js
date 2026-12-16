@@ -1278,6 +1278,7 @@ function buildQuestionUnits(fields) {
         unit = {
           id: gid,
           type: type,
+          name: f.name || "",
           label: "",
           groupLabel: f.groupLabel || "",
           question: f.groupLabel || f.context || f.label,
@@ -1308,6 +1309,8 @@ function buildQuestionUnits(fields) {
     units.push({
       id: qid,
       type: f.tag === "select" ? "select" : type,
+      name: f.name || "",
+      elId: f.id || "",
       label: f.label || "",
       groupLabel: f.groupLabel || "",
       question: question,
@@ -1513,7 +1516,16 @@ function focusFieldOnPage(unit) {
     .then(function (tab) {
       return ensureTabFrames(tab).then(function (frameIds) {
         return Promise.all(frameIds.map(function (fid) {
-          return frameMessage(tab, fid, { type: "FOCUS_FIELD", groupKey: unit.id }).catch(function () { return null; });
+          return frameMessage(tab, fid, {
+            type: "FOCUS_FIELD",
+            groupKey: unit.id,
+            question: unit.question || "",
+            label: unit.label || "",
+            groupLabel: unit.groupLabel || "",
+            fieldType: unit.type || "",
+            name: unit.name || "",
+            elId: unit.elId || ""
+          }).catch(function () { return null; });
         }));
       });
     })

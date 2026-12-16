@@ -648,26 +648,105 @@
     return values;
   }
 
+  function normFocusText(s) {
+    s = collapseWs(s);
+    if (!s) return "";
+    return Core.norm ? Core.norm(s) : s.toLowerCase();
+  }
+
+  function scoreFocusCandidate(el, query) {
+    var qName = query.name || "";
+    var qId = query.elId || "";
+    var qQuestion = normFocusText(query.question || "");
+    var qGroup = normFocusText(query.groupLabel || "");
+    var qLabel = normFocusText(query.label || "");
+    var qType = String(query.fieldType || "").toLowerCase();
+    var elType = fieldTypeOf(el);
+    var sameType = !qType || elType === qType ||
+      (qType === "text" && (elType === "text" || elType === "email" || elType === "tel" || elType === "url" || elType === "number" || elType === "search"));
+
+    var score = 0;
+    if (qId && el.id && el.id === qId) score += 50;
+    if (qName && el.name && el.name === qName) score += 40;
+
+    var eHuman = normFocusText(humanLabelFor(el));
+    var eGroup = normFocusText(groupLabelFor(el));
+    var eLabel = normFocusText(labelFor(el));
+    var ePretty = normFocusText(prettyName(el));
+
+    if (qGroup && eGroup && eGroup === qGroup) score += 35;
+    else if (qQuestion && (eHuman === qQuestion || eGroup === qQuestion || eLabel === qQuestion)) score += 30;
+    else if (qLabel && (eLabel === qLabel || eHuman === qLabel || ePretty === qLabel)) score += 25;
+    else if (qQuestion && ((eHuman && eHuman.indexOf(qQuestion) >= 0) || (eGroup && eGroup.indexOf(qQuestion) >= 0) ||
+        (eHuman && eHuman.length >= 4 && qQuestion.indexOf(eHuman) >= 0))) score += 15;
+
+    if (score > 0 && sameType) score += 10;
+    return score;
+  }
+
+  function highlightAndFocus(el, focusEl) {
+    var target = el;
+    var fTarget = focusEl || el;
+    var saved = {
+      el: target,
+      outline: (target.style && target.style.outline) || "",
+      outlineOffset: (target.style && target.style.outlineOffset) || ""
+    };
+    try { target.scrollIntoView({ block: "center" }); } catch (e) { /* noop */ }
+    if (target.style) {
+      target.style.outline = "3px solid #1f4fd6";
+      target.style.outlineOffset = "2px";
+    }
+    window.__reziRebuiltHighlighted = saved;
+    try {
+      if (fTarget && typeof fTarget.focus === "function") fTarget.focus({ preventScroll: true });
+    } catch (e) {
+      try { if (fTarget && typeof fTarget.focus === "function") fTarget.focus(); } catch (e2) { /* unfocusable */ }
+    }
+    return true;
+  }
+
   // Scroll to and highlight the (first) field of the group with this key, so
-  // the user can fill that one field on the page themselves.
-  function focusField(groupKey) {
+  // the user can fill that one field on the page themselves. Falls back to
+  // label/name/id matching if the page re-rendered and shifted the key.
+  function focusField(query) {
+    var q = typeof query === "string" ? { groupKey: query } : (query || {});
+    var groupKey = String(q.groupKey || "");
     var prev = window.__reziRebuiltHighlighted;
-    if (prev && prev.el) {
-      prev.el.style.outline = prev.outline;
-      prev.el.style.outlineOffset = prev.outlineOffset;
+    if (prev && prev.el && prev.el.style) {
+      try {
+        prev.el.style.outline = prev.outline;
+        prev.el.style.outlineOffset = prev.outlineOffset;
+      } catch (e) { /* detached */ }
     }
     var els = candidateEls();
     for (var i = 0; i < els.length; i++) {
       var el = els[i];
       if (!visible(el)) continue;
-      if (groupKeyFor(el, i, groupLabelFor(el)) !== groupKey) continue;
-      var saved = { el: el, outline: el.style.outline || "", outlineOffset: el.style.outlineOffset || "" };
-      el.scrollIntoView({ block: "center" });
-      el.style.outline = "3px solid #1f4fd6";
-      el.style.outlineOffset = "2px";
-      window.__reziRebuiltHighlighted = saved;
-      try { el.focus({ preventScroll: true }); } catch (e) { el.focus(); }
-      return true;
+      if (groupKeyFor(el, i, groupLabelFor(el)) === groupKey) {
+        return highlightAndFocus(el, el);
+      }
+    }
+    var bestEl = null;
+    var bestScore = 0;
+    for (var j = 0; j < els.length; j++) {
+      var cand = els[j];
+      if (!visible(cand)) continue;
+      var sc = scoreFocusCandidate(cand, q);
+      if (sc > bestScore) { bestScore = sc; bestEl = cand; }
+    }
+    if (bestEl && bestScore >= 25) return highlightAndFocus(bestEl, bestEl);
+
+    // Fallback for custom-styled controls whose native input is hidden behind
+    // a visible <label>.
+    for (var k = 0; k < els.length; k++) {
+      var hid = els[k];
+      if (hid.disabled || hid.type === "hidden") continue;
+      var visTarget = visible(hid) ? hid : ((hid.id && findLabelForId(hid, hid.id)) || hid.closest("label"));
+      if (!visTarget || !visible(visTarget)) continue;
+      if (groupKeyFor(hid, k, groupLabelFor(hid)) === groupKey || scoreFocusCandidate(hid, q) >= 25) {
+        return highlightAndFocus(visTarget, hid);
+      }
     }
     return false;
   }
@@ -765,9 +844,9 @@
       (Core.matchField ? clean(Core.matchField(humanLabel || groupLabel || "", profile, answers)) : null);
   }
 
-  async function fillComboboxAsync(el, profile, answers, idx, isCancelled) {
+  async function fillComboboxAsync(el, profile, answers, idx, isCancelled, prefetchedAnswer) {
     var displayLabel = humanLabelFor(el) || labelFor(el) || prettyName(el);
-    var answer = resolveComboboxAnswer(el, profile, answers, idx);
+    var answer = prefetchedAnswer != null ? prefetchedAnswer : resolveComboboxAnswer(el, profile, answers, idx);
     if (!answer) return { label: displayLabel, skipped: "no-answer" };
     var waits = [0, 250, 250, 400, 500];
     var typedInner = false;
@@ -1085,10 +1164,14 @@
   async function fillFieldAsync(el, profile, answers, idx, key, isCancelled) {
     if (isCancelled && isCancelled()) return { label: key, skipped: "cancelled" };
     if (isComboboxEl(el)) {
+      var cbAns = resolveComboboxAnswer(el, profile, answers, idx);
+      if (!cbAns) {
+        return { label: humanLabelFor(el) || labelFor(el) || prettyName(el), skipped: "no-answer" };
+      }
       prepareField(el);
       await delay(60);
       if (isCancelled && isCancelled()) return { label: key, skipped: "cancelled" };
-      return fillComboboxAsync(el, profile, answers, idx, isCancelled);
+      return fillComboboxAsync(el, profile, answers, idx, isCancelled, cbAns);
     }
     prepareField(el);
     await delay(60);
@@ -1492,7 +1575,7 @@
       return undefined;
     }
     if (msg.type === "FOCUS_FIELD") {
-      try { sendResponse({ ok: true, found: focusField(String(msg.groupKey || "")) }); }
+      try { sendResponse({ ok: true, found: focusField(msg) }); }
       catch (err) { sendResponse({ ok: false, error: err && err.message ? err.message : String(err) }); }
       return undefined;
     }
