@@ -139,27 +139,34 @@ The side panel has seven tabs, in workflow order:
   profile + saved answers, with React-friendly input events. If a field on
   the current page is covered by neither, **Fill first asks your provider to
   answer just those fields** when an API key is set. New AI suggestions about
-  work authorization, sponsorship, or pay appear under **Needs your answer**
-  for review. They are saved and filled after you confirm an answer there.
+  names, education, work authorization, sponsorship, or pay appear under **Needs your answer**
+  for review. Choose how to apply the answer from there.
   Auto-advance pauses while review is pending. Profile values and previously
   saved answers remain available to Fill.
+- **Dropdowns** — Fill waits up to six seconds per attempt for native
+  selects and supported searchable dropdowns to load their options. For
+  recognized education fields, it can match equivalent labels such as
+  `Master of Science` and `MS`, or select `Master’s` for `MCA` when the
+  field asks for an education level. A related option such as
+  `Computer Science` for `Computer Applications` stays a manual choice.
+  A selection must be verified before Fill counts it as completed.
 - **Ask-you fallback** — anything still unanswered after profile, saved
   answers, and the AI (or an AI answer matching no option) is presented in
   the panel under **Needs your answer**: text questions as text boxes,
   choice questions with their real options to pick from. You can answer
   there, or press **Fill this on the page** to have that field highlighted
-  on the application page and fill it yourself. Either way the answer is
-  saved locally — keyed by the field/group id *and* by the question text —
-  and reused next time. Values you type/pick on the page itself are also
-  remembered on the next Fill (or via **Remember what I filled on the
-  page**) before Next, so manual corrections become the saved answer.
+  on the application page and fill it yourself. Choose **Use answers on
+  this page only** for a one-off choice, or **Save answers & fill page**
+  to reuse your answers later. Use **Remember page fills** to save values
+  you entered on the application page yourself.
   Sensitive/password/file fields are never harvested or asked. It **never**:
   fills passwords, PAN/Aadhaar/SSN, passport/government ID, bank/card details,
   or captchas; uploads files; or presses final Submit/Apply.
 - **Opt-in auto-advance** — tick **Auto-advance to the next step after
   filling** in the Fill tab (off by default) to automatically click
   Next/Continue buttons and refill subsequent steps (up to 10 steps), stopping
-  if unanswered fields or validation errors appear. Final Submit/Apply buttons
+  if unanswered fields, unverified dropdown selections, or validation errors
+  appear. Final Submit/Apply buttons
   are always denied.
 
 ### UI, UX & Accessibility
@@ -184,10 +191,10 @@ The side panel has seven tabs, in workflow order:
   `.txt`/`.md`; text resumes can then use **Extract profile from resume**.
 - LinkedIn Easy Apply multi-step automation and learned-answer syncing.
 - Auto-submit of any application.
-- Autofill inside iframes or custom dropdown/shadow-DOM widgets — Fill covers
-  native inputs/selects/textareas in the top frame. Job auto-capture runs when
-  a page loads; on single-page apps, press **Capture job from this tab** after
-  navigating.
+- Universal support for custom widgets. Fill handles native controls and
+  supported ARIA widgets in accessible frames and open shadow roots.
+  Job auto-capture runs when a page loads. On single-page apps, press
+  **Capture job from this tab** after navigating.
 
 These are listed as follow-ups, not silently stubbed.
 
@@ -223,6 +230,9 @@ Get a key from the Groq console or NVIDIA build portal, paste it into the panel,
 and press **Test connection**.
 
 ## Install (developer mode)
+
+Chrome loads the source files directly. After updating an unpacked copy,
+click **Reload** for the extension and refresh the application tab.
 
 1. Open `chrome://extensions` in Chrome (or Edge/Brave).
 2. Turn on **Developer mode**.

@@ -535,7 +535,7 @@ function requireJobAndResume(needResume) {
 function setBusy(busy) {
   var main = $("main");
   if (main) main.setAttribute("aria-busy", busy ? "true" : "false");
-  ["analyzeBtn", "tailorBtn", "coverBtn", "answersBtn", "fillBtn", "testBtn", "extractProfileBtn", "roleSearchBtn", "fetchBoardsBtn", "saveManualBtn", "rememberPageBtn", "importProfileBtn"].forEach(function (id) {
+  ["analyzeBtn", "tailorBtn", "coverBtn", "answersBtn", "fillBtn", "testBtn", "extractProfileBtn", "roleSearchBtn", "fetchBoardsBtn", "saveManualBtn", "useManualOnceBtn", "rememberPageBtn", "importProfileBtn"].forEach(function (id) {
     var el = $(id);
     if (!el) return;
     el.disabled = busy;
@@ -1442,12 +1442,15 @@ function badChoiceUnits(units, answers, profile) {
   var notes = {};
   var bad = [];
   (units || []).forEach(function (u) {
-    if (!u.options || !u.options.length) return;
-    if (u.type !== "radio" && u.type !== "checkbox" && u.type !== "select") return;
+    if (u.choiceVerified || !u.options || !u.options.length) return;
+    if (u.type !== "radio" && u.type !== "checkbox" && u.type !== "select" && u.type !== "combobox") return;
+    function matches(value) {
+      return u.type === "select" || u.type === "combobox" ? Core.dropdownMatch(value, u.options, u.question) >= 0 : Core.answerMatchesOptions(u.options, value);
+    }
     var profileAns =
       (u.groupLabel && Core.matchField(u.groupLabel, profile, {})) ||
       (u.label && Core.matchField(u.label, profile, {}));
-    if (profileAns && Core.answerMatchesOptions(u.options, profileAns)) return;
+    if (profileAns && matches(profileAns)) return;
     var ans =
       (answers[u.id] && String(answers[u.id]).trim()) ||
       (answers[u.question] && String(answers[u.question]).trim()) ||
@@ -1455,7 +1458,7 @@ function badChoiceUnits(units, answers, profile) {
       (u.groupLabel && Core.matchField(u.groupLabel, {}, answers)) ||
       "";
     ans = String(ans || "").trim();
-    if (ans && !Core.answerMatchesOptions(u.options, ans)) {
+    if (ans && !matches(ans)) {
       bad.push(u);
       notes[u.id] = ans;
     }
@@ -1463,9 +1466,21 @@ function badChoiceUnits(units, answers, profile) {
   return { units: bad, notes: notes };
 }
 
+function recordDropdownResults(skipped, verified) {
+  lastUnits.forEach(function (unit) {
+    if (unit.type !== "combobox" && unit.type !== "select") return;
+    var failure = skipped.find(function (item) {
+      return item.id === unit.id && (item.reason === "no-matching-option" || item.reason === "verify-failed");
+    });
+    unit.needsChoice = !!failure;
+    unit.choiceVerified = !failure && verified.includes(unit.id);
+    if (failure && Array.isArray(failure.options)) unit.options = failure.options;
+  });
+}
+
 function unansweredUnits(units, answers, profile, suggestions) {
   var missing = (units || []).filter(function (u) {
-    return (suggestions && suggestions[u.id]) || !unitCovered(u, answers, profile);
+    return u.needsChoice || (suggestions && suggestions[u.id]) || (!u.choiceVerified && !unitCovered(u, answers, profile));
   });
   var bad = badChoiceUnits(units, answers, profile);
   var seen = {};
@@ -1532,7 +1547,7 @@ function renderUnanswered(units, notes, suggestions) {
         fs.appendChild(lab);
       });
       wrap.appendChild(fs);
-    } else if (u.type === "select" && opts.length) {
+    } else if ((u.type === "select" || u.type === "combobox") && opts.length) {
       var sel = document.createElement("select");
       sel.setAttribute("aria-label", u.question || u.id);
       var ph = document.createElement("option");
@@ -1662,11 +1677,11 @@ function renderFillResult(result, note) {
 // Fill the page with the given answers, show the summary, and re-ask about
 // whatever is still unanswered. Sent to every frame: embedded application
 // forms (e.g. Ashby in an iframe) are not in the top frame.
-function fillAndShow(tab, answers, note) {
+function fillAndShow(tab, answers, note, onceAnswers) {
   return ensureTabFrames(tab)
     .then(function (frameIds) {
       return Promise.all(frameIds.map(function (fid) {
-        return frameMessage(tab, fid, { type: "FILL_FORM", profile: gatherProfile(), answers: answers })
+        return frameMessage(tab, fid, { type: "FILL_FORM", profile: gatherProfile(), answers: answers, onceAnswers: onceAnswers || {} })
           .catch(function () { return null; });
       }));
     })
@@ -1680,6 +1695,7 @@ function fillAndShow(tab, answers, note) {
         (resp.result.skipped || []).forEach(function (x) { merged.skipped.push(x); });
       });
       if (!anyOk) throw new Error("Could not fill this page. Make sure the extension can run on this site (chrome:// and Web Store pages are blocked by Chrome).");
+      recordDropdownResults(merged.skipped, results.flatMap(function (r) { return r && r.result && r.result.verified || []; }));
       renderFillResult(merged, note);
       var suggestions = reviewForPage(tab);
       var ua = unansweredUnits(lastUnits, answers, gatherProfile(), suggestions);
@@ -1692,31 +1708,33 @@ function fillAndShow(tab, answers, note) {
     });
 }
 
-$("saveManualBtn").addEventListener("click", function () {
+function applyManualAnswers(remember) {
   var manual = readManualAnswers();
   if (!Object.keys(manual).length) {
     setStatus("Answer at least one question above first — or use \"Fill this on the page\", type there, then press \"Remember what I filled on the page\".", "error");
     return;
   }
   setBusy(true);
-  setStatus("Saving your answers and filling the page…");
+  setStatus(remember ? "Saving your answers and filling the page…" : "Filling this page with your answers…");
   checkAnswerPage()
     .then(function (tab) {
       return chrome.storage.local.get("answers").then(function (stored) {
         var learned = learnAnswers(stored.answers || {}, manual, lastUnits);
-        return chrome.storage.local.set({ answers: learned.answers }).then(function () {
+        return (remember ? chrome.storage.local.set({ answers: learned.answers }) : Promise.resolve()).then(function () {
           var suggestions = reviewForPage(tab);
           Object.keys(manual).forEach(function (id) { delete suggestions[id]; });
           return fillAndShow(
             tab, learned.answers,
-            "Saved " + Object.keys(manual).length + " answer(s) you gave."
+            remember ? "Saved the answers you selected." : "Used your answers on this page.", remember ? null : manual
           );
         });
       });
     })
     .catch(function (err) { setStatus(err.message, "error"); })
     .finally(function () { setBusy(false); });
-});
+}
+$("saveManualBtn").addEventListener("click", function () { applyManualAnswers(true); });
+$("useManualOnceBtn").addEventListener("click", function () { applyManualAnswers(false); });
 
 $("rememberPageBtn").addEventListener("click", function () {
   setBusy(true);
@@ -1921,7 +1939,7 @@ function fillCurrentStepOnce(initialAnswers) {
     return new Promise(function (resolve) {
       resultResolvers[fid] = resolve;
       setTimeout(function () {
-        if (resultResolvers[fid]) { delete resultResolvers[fid]; resolve(frameResults[fid] || { filled: [], skipped: [] }); }
+        if (resultResolvers[fid]) { delete resultResolvers[fid]; frameMessage(tab, fid, { type: "CANCEL_FILL_SESSION", sessionId: sessionId }).catch(function () {}); resolve({ filled: [], skipped: [{ label: "Application form", reason: "verify-failed" }] }); }
       }, timeoutMs);
     });
   }
@@ -2055,7 +2073,7 @@ function fillCurrentStepOnce(initialAnswers) {
       }));
     })
     .then(function () {
-      return Promise.all(frameIdsWithFields.map(function (fid) { return waitFrameResult(fid, 20000); }));
+      return Promise.all(frameIdsWithFields.map(function (fid) { return waitFrameResult(fid, Math.max(20000, lastUnits.length * 7500)); }));
     })
     .then(function (results) {
       var merged = { filled: [], skipped: [] };
@@ -2064,6 +2082,7 @@ function fillCurrentStepOnce(initialAnswers) {
         (r.skipped || []).forEach(function (x) { merged.skipped.push(x); });
       });
       cleanup();
+      recordDropdownResults(merged.skipped, results.flatMap(function (r) { return r.verified || []; }));
       answerPage = tab;
       answerReview = { tab: tab, suggestions: suggestions };
       var ua = unansweredUnits(lastUnits, answers, gatherProfile(), suggestions);
@@ -2141,7 +2160,7 @@ function runFillFlow() {
             return res;
           }
           var bad = (res.merged.skipped || []).filter(function (s) {
-            return s.reason === "verify-failed" || s.reason === "error";
+            return s.reason === "verify-failed" || s.reason === "no-matching-option" || s.reason === "error";
           });
           if (bad.length) {
             notes.push("Auto-advance stopped: " + bad.length + " field(s) could not be verified on the page.");

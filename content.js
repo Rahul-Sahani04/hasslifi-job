@@ -331,8 +331,8 @@
     return fPath ? "dom:" + fPath : ("__field_" + idx);
   }
 
-  function visible(el) {
-    if (el.disabled || el.type === "hidden") return false;
+  function visible(el, includeDisabled) {
+    if ((el.disabled && !includeDisabled) || el.type === "hidden") return false;
     var style = window.getComputedStyle(el);
     return style.display !== "none" && style.visibility !== "hidden" && el.getClientRects().length > 0;
   }
@@ -354,6 +354,11 @@
     if (!el || el.tagName === "SELECT") return false;
     if (roleOf(el) === "combobox") return true;
     return !!(el.getAttribute && el.getAttribute("aria-haspopup") === "listbox");
+  }
+
+  function visibleFillField(el) {
+    return visible(el, (el.tagName === "SELECT" || isComboboxEl(el)) &&
+      (el.closest('[aria-busy="true"]') || /loading/i.test(el.textContent || el.placeholder || "")));
   }
 
   function isContentEditableEl(el) {
@@ -564,7 +569,7 @@
     var fields = [];
     var els = candidateEls();
     els.forEach(function (el, idx) {
-      if (!visible(el)) return;
+      if (!visibleFillField(el)) return;
       if (el.getAttribute && el.getAttribute("contenteditable") === "false") return;
       var isChoice = isChoiceEl(el);
       var groupLabel = groupLabelFor(el);
@@ -614,7 +619,7 @@
     var choiceDone = {};
     els.forEach(function (el, idx) {
       if (!visible(el)) return;
-      if (el.type === "password" || el.type === "file" || el.type === "hidden") return;
+      if (pageAnswers.has(el) || el.type === "password" || el.type === "file" || el.type === "hidden") return;
       var isChoice = isChoiceEl(el);
       var groupLabel = groupLabelFor(el);
       var display = isChoice ? labelFor(el) : (humanLabelFor(el) || labelFor(el));
@@ -778,29 +783,13 @@
     }
     var root = elRoot(el);
     var controlsId = el.getAttribute ? el.getAttribute("aria-controls") : null;
-    if (controlsId) addFrom(findByIdInRoot(el, controlsId));
-    var anc = el.parentElement;
-    for (var d = 0; d < 4 && anc && !out.length; d++) {
-      addFrom(anc.querySelector ? anc.querySelector("[role='listbox']") : null);
-      anc = anc.parentElement;
+    if (controlsId) {
+      controlsId.split(/\s+/).forEach(function (id) { addFrom(findByIdInRoot(el, id)); });
+    } else {
+      var lists = Array.from(root.querySelectorAll("[role='listbox']")).filter(function (lb) { return visible(lb); });
+      if (lists.length === 1) addFrom(lists[0]);
     }
-    // Portalled listboxes (Radix/React Aria) render at the body level.
-    [root, document].forEach(function (r) {
-      if (!r || !r.querySelectorAll) return;
-      r.querySelectorAll("[role='listbox']").forEach(function (lb) {
-        if (lb.getClientRects && lb.getClientRects().length) addFrom(lb);
-      });
-    });
-    return out;
-  }
-
-  function optionTextMatches(wanted, optText) {
-    if (!wanted || !optText) return false;
-    var w = Core.norm ? Core.norm(wanted) : String(wanted).toLowerCase();
-    var o = Core.norm ? Core.norm(optText) : String(optText).toLowerCase();
-    if (!w || !o) return false;
-    return w === o ||
-      (Core.containsPhrase ? (Core.containsPhrase(w, o) || Core.containsPhrase(o, w)) : (w.indexOf(o) >= 0 || o.indexOf(w) >= 0));
+    return out.filter(function (opt) { return visible(opt) && opt.getAttribute("aria-disabled") !== "true"; });
   }
 
   function openCombobox(el) {
@@ -814,16 +803,6 @@
       el.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "ArrowDown", code: "ArrowDown" }));
       el.dispatchEvent(new KeyboardEvent("keyup", { bubbles: true, key: "ArrowDown", code: "ArrowDown" }));
     } catch (e3) { /* synthetic keys are best-effort */ }
-  }
-
-  function tryComboboxPick(el, answer, typeFirst) {
-    if (el.tagName === "INPUT" && typeFirst) setValue(el, answer);
-    openCombobox(el);
-    var opts = findComboboxOptions(el);
-    for (var i = 0; i < opts.length; i++) {
-      if (optionTextMatches(answer, collapseWs(textOf(opts[i])))) { safeClick(opts[i]); return true; }
-    }
-    return false;
   }
 
   function nameFieldHints(el) {
@@ -858,59 +837,57 @@
     var displayLabel = humanLabelFor(el) || labelFor(el) || prettyName(el);
     var answer = prefetchedAnswer != null ? prefetchedAnswer : resolveComboboxAnswer(el, profile, answers, idx);
     if (!answer) return { label: displayLabel, skipped: "no-answer" };
-    var waits = [0, 250, 250, 400, 500];
-    var typedInner = false;
-    for (var w = 0; w < waits.length; w++) {
-      if (isCancelled && isCancelled()) return { label: displayLabel, skipped: "cancelled" };
-      if (waits[w]) await delay(waits[w]);
-      if (isCancelled && isCancelled()) return { label: displayLabel, skipped: "cancelled" };
-      if (w === 0 && el.tagName === "INPUT") setValue(el, answer);
-      openCombobox(el);
-      if (!typedInner && el.tagName !== "INPUT") {
-        var searchIn = el.querySelector ? el.querySelector("input") : null;
-        if (!searchIn) {
-          var cid = el.getAttribute && el.getAttribute("aria-controls");
-          var lb = cid ? findByIdInRoot(el, cid) : null;
-          if (lb && lb.querySelector) searchIn = lb.querySelector("input");
-        }
-        if (searchIn && visible(searchIn)) {
-          setValue(searchIn, answer);
-          typedInner = true;
-          await delay(150);
-          if (isCancelled && isCancelled()) return { label: displayLabel, skipped: "cancelled" };
-        }
+    var deadline = Date.now() + 6000;
+    var search = null;
+    var original = "";
+    var labels = [];
+    var seenLabels = new Set();
+    var clicked = null;
+    var selectedText = "";
+    var opened = false;
+    while (Date.now() < deadline && el.isConnected && !(isCancelled && isCancelled())) {
+      if (el.disabled || el.getAttribute("aria-disabled") === "true" || el.closest('[aria-busy="true"]')) {
+        await delay(150);
+        continue;
+      }
+      if (!opened) {
+        if (el.getAttribute("aria-expanded") !== "true") openCombobox(el);
+        opened = true;
       }
       var opts = findComboboxOptions(el);
-      for (var i = 0; i < opts.length; i++) {
-        if (isCancelled && isCancelled()) return { label: displayLabel, skipped: "cancelled" };
-        if (optionTextMatches(answer, collapseWs(textOf(opts[i])))) {
-          try {
-            opts[i].dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true }));
-            opts[i].dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
-          } catch (e0) { /* noop */ }
-          safeClick(opts[i]);
-          await delay(150);
-          var snap = snapshotOf(el);
-          if (Core.snapshotMatchesAnswer && Core.snapshotMatchesAnswer(answer, snap)) {
-            return { label: displayLabel, filled: true, value: answer };
-          }
-          // For button/div triggers whose own text reflects the chosen option.
-          if (optionTextMatches(answer, collapseWs(textOf(el)))) {
-            return { label: displayLabel, filled: true, value: answer };
-          }
-          // If the listbox closed after clicking the matched option, accept it.
-          if (!findComboboxOptions(el).length) {
-            return { label: displayLabel, filled: true, value: answer };
-          }
+      labels = opts.map(function (opt) { return collapseWs(textOf(opt)); });
+      labels.forEach(function (label) { if (label && seenLabels.size < 60) seenLabels.add(label); });
+      if (clicked) {
+        var committed = clicked.getAttribute("aria-selected") === "true" ||
+          (el.getAttribute("aria-expanded") === "false" &&
+            ((el.value === selectedText && !opts.length) ||
+              collapseWs(textOf(el)) === selectedText));
+        if (committed) return { label: displayLabel, filled: true, value: selectedText };
+      } else {
+        var match = Core.dropdownMatch(answer, labels, displayLabel);
+        if (match >= 0 && el.getAttribute("aria-busy") !== "true") {
+          clicked = opts[match];
+          selectedText = labels[match];
+          safeClick(clicked);
+        } else if (!search) {
+          var popup = findByIdInRoot(el, el.getAttribute("aria-controls") || "");
+          search = el.tagName === "INPUT" ? el : el.querySelector("input") || (popup && popup.querySelector("input"));
+          if (search && !search.readOnly) {
+            original = search.value;
+            // Search input only. Blur/change may close an asynchronous menu.
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(search, answer);
+            search.dispatchEvent(new Event("input", { bubbles: true }));
+          } else search = null;
         }
       }
+      await delay(150);
     }
-    // Search-style combobox: typed free text may itself be the accepted value.
-    if (el.tagName === "INPUT" && Core.snapshotMatchesAnswer &&
-        Core.snapshotMatchesAnswer(answer, snapshotOf(el))) {
-      return { label: displayLabel, filled: true, value: answer };
+    if (!clicked && search && search.value === answer && original !== answer) {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(search, original);
+      search.dispatchEvent(new Event("input", { bubbles: true }));
     }
-    return { label: displayLabel, skipped: "no-matching-option", value: answer };
+    return { label: displayLabel, skipped: clicked ? "verify-failed" : "no-matching-option", options: Array.from(seenLabels) };
+
   }
 
   function fillOne(el, profile, answers, idx) {
@@ -1032,22 +1009,6 @@
       return { label: displayLabel, skipped: anyMateMatches ? "not-selected" : "no-matching-option" };
     }
 
-    if (isComboboxEl(el)) {
-      // Sync attempt for the one-shot path; the session path intercepts
-      // comboboxes earlier with the async polling variant above.
-      var cbAnswer = personalName !== undefined ? personalName :
-        answerByKey(groupKey) ||
-        answerByKey(humanLabel) ||
-        answerByKey(groupLabel) ||
-        profileByLabel(humanLabel || groupLabel) ||
-        (Core.matchField ? cleanAnswer(Core.matchField(displayLabel, profile, answers)) : null);
-      if (!cbAnswer) return { label: displayLabel, skipped: "no-answer" };
-      if (tryComboboxPick(el, cbAnswer, el.tagName === "INPUT")) {
-        return { label: displayLabel, filled: true, value: cbAnswer };
-      }
-      return { label: displayLabel, skipped: "no-matching-option", value: cbAnswer };
-    }
-
     if (el.tagName === "SELECT") {
       var selAnswer = personalName !== undefined ? personalName :
         answerByKey(groupKey) ||
@@ -1056,18 +1017,19 @@
         profileByLabel(humanLabel || groupLabel) ||
         (Core.matchField ? cleanAnswer(Core.matchField(displayLabel, profile, answers)) : null);
       if (!selAnswer) return { label: displayLabel, skipped: "no-answer" };
-      var wanted = Core.norm ? Core.norm(selAnswer) : String(selAnswer).toLowerCase();
-      for (var i = 0; i < el.options.length; i++) {
-        var opt = el.options[i];
-        var hayText = Core.norm ? Core.norm(opt.text) : String(opt.text).toLowerCase();
-        if (wanted && !opt.disabled && opt.value && (hayText === wanted || Core.norm(opt.value) === wanted)) {
-          el.value = opt.value;
-          el.dispatchEvent(new Event("input", { bubbles: true }));
-          el.dispatchEvent(new Event("change", { bubbles: true }));
-          return { label: displayLabel, filled: true, value: selAnswer };
-        }
+      var available = Array.from(el.options).filter(function (opt) {
+        return opt.value && !opt.matches(":disabled") && !opt.hidden;
+      });
+      var labels = available.map(function (opt) { return opt.text; });
+      var index = Core.dropdownMatch(selAnswer, labels, displayLabel);
+      if (index >= 0 && !el.disabled && !el.closest('[aria-busy="true"]')) {
+        el.selectedIndex = available[index].index;
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+        el.dispatchEvent(new Event("change", { bubbles: true }));
+        return { label: displayLabel, filled: true, value: labels[index] };
       }
-      return { label: displayLabel, skipped: "no-matching-option" };
+      return { label: displayLabel, skipped: "no-matching-option", options: labels };
+
     }
 
     var value = personalName !== undefined ? personalName :
@@ -1097,18 +1059,28 @@
     return { label: displayLabel, filled: true, value: value };
   }
 
-  function fillForm(profile, answers) {
+  var pageAnswers = new WeakMap();
+  document.addEventListener("input", function (event) {
+    if (event.isTrusted) pageAnswers.delete(event.target);
+  }, true);
+
+  async function fillForm(profile, answers, onceAnswers) {
     var filled = [];
+    var verified = [];
     var skipped = [];
     var els = candidateEls();
-    els.forEach(function (el, idx) {
-      if (!visible(el)) return;
-      var r = fillOne(el, profile || {}, answers || {}, idx);
-      if (r.filled) filled.push(r.label || "(unlabeled field)");
-      else skipped.push({ label: r.label || "(unlabeled field)", reason: r.skipped });
-    });
+    for (var idx = 0; idx < els.length; idx++) {
+      var el = els[idx];
+      if (!visibleFillField(el)) continue;
+      var key = groupKeyFor(el, idx, groupLabelFor(el));
+      if (Object.prototype.hasOwnProperty.call(onceAnswers || {}, key)) pageAnswers.set(el, onceAnswers[key]);
+      else if (Object.prototype.hasOwnProperty.call(answers || {}, key)) pageAnswers.delete(el);
+      var r = await fillFieldAsync(el, profile || {}, answers || {}, idx, key);
+      if (r.filled) { filled.push(r.label || key); verified.push(key); }
+      else skipped.push({ id: key, label: r.label || key, reason: r.skipped, options: r.options });
+    }
     // Deliberately no button clicks: the user reviews and presses Next/Submit.
-    return { filled: filled, skipped: skipped };
+    return { filled: filled, verified: verified, skipped: skipped };
   }
 
   // ---- Fill session -----------------------------------------------------------
@@ -1173,6 +1145,10 @@
 
   async function fillFieldAsync(el, profile, answers, idx, key, isCancelled) {
     if (isCancelled && isCancelled()) return { label: key, skipped: "cancelled" };
+    if (pageAnswers.has(el)) answers = Object.assign({}, answers, { [key]: pageAnswers.get(el) });
+    if (Core.isSensitiveLabel([humanLabelFor(el), groupLabelFor(el), el.name, el.id].join(" "))) {
+      return { label: key, skipped: "sensitive-never-filled" };
+    }
     if (isComboboxEl(el)) {
       var cbAns = resolveComboboxAnswer(el, profile, answers, idx);
       if (!cbAns) {
@@ -1187,7 +1163,18 @@
     await delay(60);
     if (isCancelled && isCancelled()) return { label: key, skipped: "cancelled" };
     var r = fillOne(el, profile, answers, idx);
+    var deadline = Date.now() + 6000;
+    while (el.tagName === "SELECT" && r.skipped === "no-matching-option" && Date.now() < deadline && el.isConnected) {
+      await delay(150);
+      if (isCancelled && isCancelled()) return { label: key, skipped: "cancelled" };
+      r = fillOne(el, profile, answers, idx);
+    }
     if (!r.filled) return r;
+    if (el.tagName === "SELECT") {
+      await delay(150);
+      var selected = el.options[el.selectedIndex];
+      return el.isConnected && selected && selected.text === r.value ? r : { label: key, skipped: "verify-failed" };
+    }
     // Read back: did the value actually stick? Frameworks sometimes revert a
     // set their state never saw. One retry with a different strategy. A
     // node the page has since remounted (detached) never counts as filled,
@@ -1269,7 +1256,7 @@
     var all = candidateEls();
     var out = [];
     all.forEach(function (el, idx) {
-      if (!visible(el)) return;
+      if (!visibleFillField(el)) return;
       out.push({ el: el, idx: idx, key: groupKeyFor(el, idx, groupLabelFor(el)) });
     });
     return out;
@@ -1313,7 +1300,7 @@
     if (current) item = current;
     else if (!item.el.isConnected) {
       sess.processed++;
-      sess.retryKeys[item.key] = { label: item.key, reason: "no-answer" };
+      sess.retryKeys[item.key] = { id: item.key, options: r.options, label: item.key, reason: "no-answer" };
       sessionProgress(sess);
       return;
     }
@@ -1343,7 +1330,7 @@
         scanForNew(sess, false);
       }
     } else if (RETRYABLE[r.skipped]) {
-      sess.retryKeys[item.key] = { label: r.label || item.key, reason: r.skipped };
+      sess.retryKeys[item.key] = { id: item.key, options: r.options, label: r.label || item.key, reason: r.skipped };
     } else {
       sess.skipped.push({ label: r.label || item.key, reason: r.skipped || "skipped" });
       if (sess.retryKeys[item.key]) delete sess.retryKeys[item.key];
@@ -1415,9 +1402,9 @@
     }
     var skipped = sess.skipped.slice();
     Object.keys(sess.retryKeys).forEach(function (k) {
-      skipped.push({ label: sess.retryKeys[k].label, reason: sess.retryKeys[k].reason });
+      skipped.push(sess.retryKeys[k]);
     });
-    var result = { filled: sess.filled, skipped: skipped };
+    var result = { filled: sess.filled, verified: Object.keys(sess.filledKeys), skipped: skipped };
     sendPanelMsg({ type: "REZI_FILL_RESULT", sessionId: sess.id, result: result, cancelled: !!sess.cancelled });
     hideHud();
     if (fillSession === sess) fillSession = null;
@@ -1642,9 +1629,9 @@
       return true;
     }
     if (msg.type === "FILL_FORM") {
-      try { sendResponse({ ok: true, result: fillForm(msg.profile, msg.answers) }); }
-      catch (err) { sendResponse({ ok: false, error: err && err.message ? err.message : String(err) }); }
-      return undefined;
+      fillForm(msg.profile, msg.answers, msg.onceAnswers).then(function (result) { sendResponse({ ok: true, result: result }); })
+        .catch(function (err) { sendResponse({ ok: false, error: err.message }); });
+      return true;
     }
     return undefined;
   });

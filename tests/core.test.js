@@ -561,4 +561,10 @@ const hintMsgs = Core.answersMessages(
 assert.ok(hintMsgs[1].content.indexOf("placeholder: YYYY-MM-DD") >= 0);
 assert.ok(hintMsgs[1].content.indexOf("autocomplete: bday") >= 0);
 
+assert.strictEqual(Core.dropdownMatch("Master of Science", ["MBA", "MS"], "Degree"), 1);
+assert.strictEqual(Core.dropdownMatch("MCA", ["Bachelor’s", "Master’s"], "Education level"), 1);
+assert.strictEqual(Core.dropdownMatch("MCA", ["MS"], "Degree title"), -1);
+assert.strictEqual(Core.dropdownMatch("Computer Applications", ["Computer Science"], "Course"), -1);
+assert.strictEqual(Core.dropdownMatch("Master of Science", ["MS", "M.Sc."], "Degree"), -1);
+assert.strictEqual(Core.dropdownMatch("C++", ["C", "C#"], "Language"), -1);
 console.log("core.test.js: all passed");
