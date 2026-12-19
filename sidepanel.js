@@ -6,7 +6,7 @@ var Core = window.ReziCore;
 var PROFILE_FIELDS = [
   "fullName", "email", "phone", "location", "country", "currentCompany",
   "linkedin", "github", "portfolio", "yearsExperience", "expectedSalary",
-  "noticePeriod", "workAuthorization", "sponsorship"
+  "noticePeriod", "workAuthorization", "sponsorship", "firstName", "middleName", "lastName"
 ];
 
 var lastAction = "output";
@@ -15,6 +15,8 @@ var lastAction = "output";
 // user's own answer (rendered under "Needs your answer").
 var lastUnits = [];
 var lastUnanswered = [];
+var answerReview = null;
+var answerPage = null;
 
 // Latest AI role/keyword suggestions for the Find tab (persisted locally).
 var lastRoleSearch = { roles: [], keywords: [], location: "" };
@@ -22,6 +24,7 @@ var lastRoleSearch = { roles: [], keywords: [], location: "" };
 // Tracker: jobs the user saved, with status/score/generated outputs per job.
 var savedJobs = [];
 var activeJobId = "";
+var hasJobDraft = false;
 
 // Per-provider settings slots (each provider keeps its own key/model/base URL).
 var providerSlots = {
@@ -106,7 +109,8 @@ function saveSettings() {
 function saveProfile() { saveSoon({ profile: gatherProfile() }); }
 function saveResume() { saveSoon({ resumeText: $("resumeArea").value }); }
 function saveJob() {
-  saveSoon({ capturedJob: gatherJob() });
+  hasJobDraft = true;
+  saveSoon({ jobDraft: gatherJob() });
   updateActiveJobBar();
 }
 
@@ -215,8 +219,18 @@ function renderTracker() {
   var list = $("trackerList");
   if (!list) return;
   if ($("trackerEmpty")) $("trackerEmpty").hidden = savedJobs.length > 0;
+  var search = $("trackerSearch").value.toLowerCase().trim().split(/\s+/).filter(Boolean);
+  var status = $("trackerStatus").value;
+  var visibleJobs = savedJobs.filter(function (job) {
+    var titleAndCompany = ((job.title || "") + " " + (job.company || "")).toLowerCase();
+    return (!status || job.status === status) &&
+      search.every(function (term) { return titleAndCompany.includes(term); });
+  });
+  $("trackerCount").textContent = savedJobs.length
+    ? visibleJobs.length + " of " + savedJobs.length + " jobs" : "";
+  $("trackerNoMatches").hidden = !savedJobs.length || !!visibleJobs.length;
   list.replaceChildren();
-  savedJobs.forEach(function (job) {
+  visibleJobs.forEach(function (job) {
     var card = panelEl("div", "tracker-card");
     card.appendChild(panelEl("p", "tracker-title",
       (job.title || "(untitled)") + (job.company ? " — " + job.company : "")));
@@ -280,7 +294,7 @@ function renderTracker() {
     loadBtn.type = "button";
     loadBtn.addEventListener("click", function () { loadSavedJob(job.id); });
     acts.appendChild(loadBtn);
-    if (job.url) {
+    if (/^https?:\/\//i.test(job.url || "")) {
       var link = panelEl("a", "tracker-open", "Open posting");
       link.href = job.url;
       link.target = "_blank";
@@ -321,6 +335,14 @@ function renderTracker() {
     list.appendChild(card);
   });
 }
+
+Core.JOB_STATUSES.forEach(function (status) {
+  var option = panelEl("option", null, Core.JOB_STATUS_LABELS[status]);
+  option.value = status;
+  $("trackerStatus").appendChild(option);
+});
+$("trackerSearch").addEventListener("input", renderTracker);
+$("trackerStatus").addEventListener("change", renderTracker);
 
 function renderProviderOptions() {
   var settings = gatherSettings();
@@ -485,8 +507,9 @@ function refreshJob(silent) {
         if (!silent) setStatus("No job found on this tab. Open a posting, or paste the description below the job fields.", "error");
         return;
       }
+      if (silent && hasJobDraft) return;
       fillJobFields(job);
-      saveJob();
+      if (!silent) saveJob();
       if (!silent) setStatus("Job captured from this tab. Edit the fields if anything looks off.", "ok");
     })
     .catch(function (err) {
@@ -512,7 +535,7 @@ function requireJobAndResume(needResume) {
 function setBusy(busy) {
   var main = $("main");
   if (main) main.setAttribute("aria-busy", busy ? "true" : "false");
-  ["analyzeBtn", "tailorBtn", "coverBtn", "answersBtn", "fillBtn", "testBtn", "extractProfileBtn", "roleSearchBtn", "fetchBoardsBtn"].forEach(function (id) {
+  ["analyzeBtn", "tailorBtn", "coverBtn", "answersBtn", "fillBtn", "testBtn", "extractProfileBtn", "roleSearchBtn", "fetchBoardsBtn", "saveManualBtn", "rememberPageBtn", "importProfileBtn"].forEach(function (id) {
     var el = $(id);
     if (!el) return;
     el.disabled = busy;
@@ -950,9 +973,8 @@ var currentBoardJobs = [];
 var boardTypeCache = {};
 
 function boardJobIsSaved(job) {
-  var u = Core.normalizeJobUrl(job.url).toLowerCase();
   return savedJobs.some(function (j) {
-    return u && Core.normalizeJobUrl(j.url).toLowerCase() === u;
+    return Core.sameSavedJob(j, job);
   });
 }
 
@@ -1153,8 +1175,9 @@ function createBufferedOutputWriter(area) {
   };
 }
 
-function runGeneration(kind, messages, options) {
-  options = options || {};
+function runGeneration(kind, buildMessages, options) {
+  var generationContext = ctx();
+  var messages = buildMessages(generationContext);
   setBusy(true);
   lastAction = kind;
   var outArea = $("outputArea");
@@ -1174,7 +1197,12 @@ function runGeneration(kind, messages, options) {
       if (kind === "tailored-resume") text = Core.stripCodeFence(text);
       outArea.value = text;
       // Attach this output (and any parsed match score) to the saved job.
-      var rec = ensureCurrentJobSaved();
+      var rec = savedJobs.find(function (job) { return Core.sameSavedJob(job, generationContext.job); });
+      if (!rec) {
+        var saved = Core.upsertSavedJob(savedJobs, generationContext.job, Date.now());
+        savedJobs = saved.jobs;
+        rec = saved.job;
+      }
       if (rec) {
         if (kind === "match-analysis") {
           var score = Core.parseMatchScore(text);
@@ -1216,17 +1244,17 @@ $("testBtn").addEventListener("click", function () {
 
 $("analyzeBtn").addEventListener("click", function () {
   try { requireApiKey(); requireJobAndResume(true); } catch (e) { setStatus(e.message, "error"); return; }
-  runGeneration("match-analysis", Core.analyzeMessages(ctx()), { temperature: 0.2 });
+  runGeneration("match-analysis", Core.analyzeMessages, { temperature: 0.2 });
 });
 
 $("tailorBtn").addEventListener("click", function () {
   try { requireApiKey(); requireJobAndResume(true); } catch (e) { setStatus(e.message, "error"); return; }
-  runGeneration("tailored-resume", Core.tailorMessages(ctx()), { temperature: 0.4 });
+  runGeneration("tailored-resume", Core.tailorMessages, { temperature: 0.4 });
 });
 
 $("coverBtn").addEventListener("click", function () {
   try { requireApiKey(); requireJobAndResume(true); } catch (e) { setStatus(e.message, "error"); return; }
-  runGeneration("cover-letter", Core.coverMessages(ctx()), { temperature: 0.5 });
+  runGeneration("cover-letter", Core.coverMessages, { temperature: 0.5 });
 });
 
 // Deterministic ATS check: no provider call. Compares JD terms against the
@@ -1265,8 +1293,8 @@ $("keywordBtn").addEventListener("click", function () {
 // unlabelled), and its options where applicable.
 function buildQuestionUnits(fields) {
   var units = [];
-  var choiceByKey = {};
-  var textById = {};
+  var choiceByKey = Object.create(null);
+  var textById = Object.create(null);
   (fields || []).forEach(function (f) {
     var type = f.type || "";
     if (type === "radio" || type === "checkbox") {
@@ -1300,17 +1328,18 @@ function buildQuestionUnits(fields) {
     if (type === "password" || type === "file" || type === "hidden") return;
     if (Core.isSensitiveLabel(f.label || "") || Core.isSensitiveLabel(f.groupLabel || "")) return;
     var qid = f.groupKey || f.name || f.id || f.label;
-    if (!qid || textById[qid]) return;
-    textById[qid] = true;
+    if (!qid) return;
     var question = f.label || f.groupLabel || f.context || qid;
     // Machine field names (cards[...][field0]) are not questions -- ask the
     // surrounding question/context instead; the stable id still keys the answer.
     if (/(\[|field\d)/i.test(question)) question = f.groupLabel || f.context || question;
-    units.push({
+    if (f.section && Core.resolveNameField(question, {}, {}, f) !== undefined) question = f.section + " — " + question;
+    var textUnit = {
       id: qid,
       type: f.tag === "select" ? "select" : type,
       name: f.name || "",
       elId: f.id || "",
+      section: f.section || "",
       label: f.label || "",
       groupLabel: f.groupLabel || "",
       question: question,
@@ -1320,7 +1349,13 @@ function buildQuestionUnits(fields) {
       pattern: f.pattern || "",
       maxLength: f.maxLength,
       options: f.options || undefined
-    });
+    };
+    if (textById[qid]) {
+      if (Core.requiresAnswerReview(textUnit)) textById[qid].reviewRequired = true;
+      return;
+    }
+    textById[qid] = textUnit;
+    units.push(textUnit);
   });
   return units.filter(function (u) { return u.question && String(u.question).trim(); });
 }
@@ -1332,7 +1367,24 @@ function generateAnswers(units) {
     maxTokens: Math.max(1024, Math.min(4096, units.length * 250)),
     onDelta: function (delta) { $("outputArea").value += delta; }
   }).then(function (text) {
-    return Core.answersToMap(Core.parseJsonLoose(text));
+    return Core.partitionGeneratedAnswers(Core.answersToMap(Core.parseJsonLoose(text)), units);
+  });
+}
+
+function sameAnswerPage(a, b) {
+  return !!a && !!b && a.id === b.id && a.url === b.url;
+}
+
+function reviewForPage(tab) {
+  return answerReview && sameAnswerPage(tab, answerReview.tab) ? answerReview.suggestions : Object.create(null);
+}
+
+function checkAnswerPage() {
+  return activeTab().then(function (tab) {
+    if (answerPage && !sameAnswerPage(tab, answerPage)) {
+      throw new Error("Return to the application page for these questions, or press Fill to read this page.");
+    }
+    return tab;
   });
 }
 
@@ -1341,6 +1393,8 @@ function generateAnswers(units) {
 // group question, then profile rules on the group/label question).
 function unitCovered(u, answers, profile) {
   if (!u) return false;
+  var personalName = Core.resolveNameField(u.label || u.question, profile, answers, u);
+  if (personalName !== undefined) return !!personalName;
   answers = answers || {};
   if (answers[u.id] && String(answers[u.id]).trim()) return true;
   if (Core.matchField(u.id, {}, answers)) return true;
@@ -1356,17 +1410,17 @@ function unitCovered(u, answers, profile) {
 // question text so the same question on another site reuses the answer.
 // Returns the merged map and how many ids actually changed.
 function learnAnswers(baseAnswers, byIdMap, units) {
-  var merged = Object.assign({}, baseAnswers || {});
-  var byId = {};
+  var merged = Object.assign(Object.create(null), baseAnswers || {});
+  var byId = Object.create(null);
   (units || []).forEach(function (u) { byId[u.id] = u; });
   var changed = 0;
   Object.keys(byIdMap || {}).forEach(function (id) {
     var val = String(byIdMap[id] || "").trim();
-    if (!val || /^\[add[:\]]/i.test(val)) return;
+    if (!val || /^\[add[:\]]/i.test(val) || Core.isSensitiveLabel(id)) return;
     if (merged[id] !== val) changed++;
     merged[id] = val;
     var u = byId[id];
-    if (u && u.question && u.question !== id) merged[u.question] = val;
+    if (u && u.question && u.question !== id && !Core.isSensitiveLabel(u.question)) merged[u.question] = val;
   });
   return { answers: merged, changed: changed };
 }
@@ -1374,13 +1428,12 @@ function learnAnswers(baseAnswers, byIdMap, units) {
 // Values currently typed/picked on the application page, so manual page
 // fills are remembered exactly like panel answers are.
 function harvestPageAnswers() {
-  return activeTab()
+  return checkAnswerPage()
     .then(function (tab) {
       return ensureTabFrames(tab).then(function (frameIds) {
         return harvestAllFrames(tab, frameIds);
       });
-    })
-    .catch(function () { return {}; });
+    });
 }
 
 // Choice units whose stored answer matches none of their options (e.g. an
@@ -1410,8 +1463,10 @@ function badChoiceUnits(units, answers, profile) {
   return { units: bad, notes: notes };
 }
 
-function unansweredUnits(units, answers, profile) {
-  var missing = (units || []).filter(function (u) { return !unitCovered(u, answers, profile); });
+function unansweredUnits(units, answers, profile, suggestions) {
+  var missing = (units || []).filter(function (u) {
+    return (suggestions && suggestions[u.id]) || !unitCovered(u, answers, profile);
+  });
   var bad = badChoiceUnits(units, answers, profile);
   var seen = {};
   var notes = {};
@@ -1434,7 +1489,7 @@ function panelEl(tag, cls, text) {
 // could not answer. Text questions get a text box, choice questions get
 // their actual options to pick from, and each question can instead be
 // filled directly on the application page (highlighted there).
-function renderUnanswered(units, notes) {
+function renderUnanswered(units, notes, suggestions) {
   lastUnanswered = units || [];
   var box = $("unansweredBox");
   var list = $("unansweredList");
@@ -1447,6 +1502,7 @@ function renderUnanswered(units, notes) {
     wrap.setAttribute("data-unit-type", u.type || "text");
     var opts = u.options || [];
     var isChoiceGroup = (u.type === "radio" || u.type === "checkbox") && opts.length;
+    var suggestion = suggestions && suggestions[u.id];
     if (!isChoiceGroup) {
       wrap.appendChild(panelEl("p", "user-q-text", u.question || u.id));
       if (u.context && u.context !== u.question) {
@@ -1502,6 +1558,16 @@ function renderUnanswered(units, notes) {
       wrap.appendChild(inp2);
     }
     var actions = panelEl("div", "actions");
+    if (suggestion) {
+      wrap.appendChild(panelEl("p", "user-q-note", "AI suggestion for review: " + suggestion));
+      var textField = wrap.querySelector("input[type='text'], textarea");
+      if (textField) {
+        var useBtn = panelEl("button", "btn-secondary", "Use suggestion");
+        useBtn.type = "button";
+        useBtn.addEventListener("click", function () { textField.value = suggestion; textField.focus(); });
+        actions.appendChild(useBtn);
+      }
+    }
     var focusBtn = panelEl("button", "btn-secondary user-q-focus", "Fill this on the page");
     focusBtn.type = "button";
     focusBtn.addEventListener("click", function () { focusFieldOnPage(u); });
@@ -1512,7 +1578,7 @@ function renderUnanswered(units, notes) {
 }
 
 function focusFieldOnPage(unit) {
-  activeTab()
+  checkAnswerPage()
     .then(function (tab) {
       return ensureTabFrames(tab).then(function (frameIds) {
         return Promise.all(frameIds.map(function (fid) {
@@ -1596,15 +1662,13 @@ function renderFillResult(result, note) {
 // Fill the page with the given answers, show the summary, and re-ask about
 // whatever is still unanswered. Sent to every frame: embedded application
 // forms (e.g. Ashby in an iframe) are not in the top frame.
-function fillAndShow(answers, note) {
-  return activeTab()
-    .then(function (tab) {
-      return ensureTabFrames(tab).then(function (frameIds) {
-        return Promise.all(frameIds.map(function (fid) {
-          return frameMessage(tab, fid, { type: "FILL_FORM", profile: gatherProfile(), answers: answers })
-            .catch(function () { return null; });
-        }));
-      });
+function fillAndShow(tab, answers, note) {
+  return ensureTabFrames(tab)
+    .then(function (frameIds) {
+      return Promise.all(frameIds.map(function (fid) {
+        return frameMessage(tab, fid, { type: "FILL_FORM", profile: gatherProfile(), answers: answers })
+          .catch(function () { return null; });
+      }));
     })
     .then(function (results) {
       var merged = { filled: [], skipped: [] };
@@ -1617,8 +1681,9 @@ function fillAndShow(answers, note) {
       });
       if (!anyOk) throw new Error("Could not fill this page. Make sure the extension can run on this site (chrome:// and Web Store pages are blocked by Chrome).");
       renderFillResult(merged, note);
-      var ua = unansweredUnits(lastUnits, answers, gatherProfile());
-      renderUnanswered(ua.units, ua.notes);
+      var suggestions = reviewForPage(tab);
+      var ua = unansweredUnits(lastUnits, answers, gatherProfile(), suggestions);
+      renderUnanswered(ua.units, ua.notes, suggestions);
       if (ua.units.length) {
         setStatus(ua.units.length + " field(s) still need your answer — see \"Needs your answer\" below.");
       } else {
@@ -1635,14 +1700,19 @@ $("saveManualBtn").addEventListener("click", function () {
   }
   setBusy(true);
   setStatus("Saving your answers and filling the page…");
-  chrome.storage.local.get("answers")
-    .then(function (stored) {
-      var learned = learnAnswers(stored.answers || {}, manual, lastUnits);
-      saveSoon({ answers: learned.answers });
-      return fillAndShow(
-        learned.answers,
-        "Saved " + Object.keys(manual).length + " answer(s) you gave — remembered for next time this question appears."
-      );
+  checkAnswerPage()
+    .then(function (tab) {
+      return chrome.storage.local.get("answers").then(function (stored) {
+        var learned = learnAnswers(stored.answers || {}, manual, lastUnits);
+        return chrome.storage.local.set({ answers: learned.answers }).then(function () {
+          var suggestions = reviewForPage(tab);
+          Object.keys(manual).forEach(function (id) { delete suggestions[id]; });
+          return fillAndShow(
+            tab, learned.answers,
+            "Saved " + Object.keys(manual).length + " answer(s) you gave."
+          );
+        });
+      });
     })
     .catch(function (err) { setStatus(err.message, "error"); })
     .finally(function () { setBusy(false); });
@@ -1660,8 +1730,10 @@ $("rememberPageBtn").addEventListener("click", function () {
       return chrome.storage.local.get("answers").then(function (stored) {
         var learned = learnAnswers(stored.answers || {}, values, lastUnits);
         saveSoon({ answers: learned.answers });
-        var ua = unansweredUnits(lastUnits, learned.answers, gatherProfile());
-        renderUnanswered(ua.units, ua.notes);
+        var suggestions = reviewForPage(answerPage);
+        Object.keys(values).forEach(function (id) { delete suggestions[id]; });
+        var ua = unansweredUnits(lastUnits, learned.answers, gatherProfile(), suggestions);
+        renderUnanswered(ua.units, ua.notes, suggestions);
         setStatus(
           learned.changed
             ? "Remembered " + learned.changed + " answer(s) from this page — they'll be reused next time. The page already shows them, so no refill was needed."
@@ -1676,6 +1748,7 @@ $("rememberPageBtn").addEventListener("click", function () {
 
 $("answersBtn").addEventListener("click", function () {
   var units;
+  var answerTab;
   try { requireApiKey(); requireJobAndResume(false); }
   catch (e) { setStatus(e.message, "error"); return; }
 
@@ -1683,6 +1756,7 @@ $("answersBtn").addEventListener("click", function () {
   setStatus("Reading form fields on this tab…");
   activeTab()
     .then(function (tab) {
+      answerTab = tab;
       return ensureTabFrames(tab).then(function (frameIds) {
         return scrapeAllFrames(tab, frameIds);
       });
@@ -1700,18 +1774,29 @@ $("answersBtn").addEventListener("click", function () {
       $("outputArea").value = "";
       return generateAnswers(units);
     })
-    .then(function (map) {
-      if (!Object.keys(map).length) throw new Error("The provider reply had no usable answers. Try again with a stronger model.");
+    .then(function (generated) {
+      var savedCount = Object.keys(generated.accepted).length;
+      var reviewCount = Object.keys(generated.review).length;
+      if (!savedCount && !reviewCount) throw new Error("The provider reply had no usable answers. Try again with a stronger model.");
       return chrome.storage.local.get("answers").then(function (stored) {
-        var learned = learnAnswers(stored.answers || {}, map, units);
-        saveSoon({ answers: learned.answers });
+        var learned = learnAnswers(stored.answers || {}, generated.accepted, units);
+        if (savedCount) saveSoon({ answers: learned.answers });
+        answerPage = answerTab;
+        lastUnits = units;
+        var suggestions = Object.assign(reviewForPage(answerTab), generated.review);
+        answerReview = { tab: answerTab, suggestions: suggestions };
+        var ua = unansweredUnits(units, learned.answers, gatherProfile(), suggestions);
+        renderUnanswered(ua.units, ua.notes, suggestions);
         $("outputArea").value = units.map(function (u) {
           var q = u.question + (u.options && u.options.length ? " (options: " + u.options.join(", ") + ")" : "");
-          return "Q: " + q + "\nA: " + (map[u.id] || "(no answer generated)");
+          var answer = generated.accepted[u.id] || "(no answer generated)";
+          if (generated.review[u.id]) answer = "(available for review in Fill)";
+          return "Q: " + q + "\nA: " + answer;
         }).join("\n\n");
         lastAction = "screening-answers";
         updateDownloadButton();
-        setStatus("Saved " + Object.keys(map).length + " answer(s) locally. Press Fill application to use them.", "ok");
+        setStatus("Saved " + savedCount + " answer(s) locally." +
+          (reviewCount ? " Review " + reviewCount + " AI suggestion(s) in the Fill tab." : " Open the Fill tab to use them."), "ok");
       });
     })
     .catch(function (err) { setStatus(err.message, "error"); })
@@ -1731,6 +1816,7 @@ function fillCurrentStepOnce(initialAnswers) {
   var noteParts = [];
   var answers = initialAnswers || {};
   var tab = null;
+  var suggestions = Object.create(null);
   var frameIdsWithFields = [];
   var allFrameIds = [];
   var sessionFrameIds = [];
@@ -1753,6 +1839,18 @@ function fillCurrentStepOnce(initialAnswers) {
     });
   }
 
+  function applyGeneratedAnswers(generated) {
+    Object.assign(suggestions, generated.review);
+    var count = Object.keys(generated.accepted).length;
+    if (count) {
+      var learned = learnAnswers(answers, generated.accepted, lastUnits);
+      answers = learned.answers;
+      saveSoon({ answers: answers });
+      sendFillMore();
+    }
+    return count;
+  }
+
   function flushPendingNewUnits() {
     newUnitsTimer = null;
     if (!pendingNewUnits.length || sessionDone) return;
@@ -1762,14 +1860,10 @@ function fillCurrentStepOnce(initialAnswers) {
     llmPending++;
     setStatus("Asking your provider about " + units.length + " newly appeared field(s)…");
     generateAnswers(units)
-      .then(function (map) {
-        if (Object.keys(map).length) {
-          var learned = learnAnswers(answers, map, lastUnits);
-          answers = learned.answers;
-          saveSoon({ answers: answers });
-          noteParts.push("AI answered " + Object.keys(map).length + " newly appeared field(s).");
-          sendFillMore();
-        }
+      .then(function (generated) {
+        if (sessionDone || userCancelled) return;
+        var count = applyGeneratedAnswers(generated);
+        if (count) noteParts.push("AI answered " + count + " newly appeared field(s).");
       })
       .catch(function () { /* unanswered below */ })
       .then(function () { llmPending--; lastNewAt = Date.now(); });
@@ -1784,14 +1878,24 @@ function fillCurrentStepOnce(initialAnswers) {
       return Object.assign({}, f, { frameId: senderFrameId != null ? senderFrameId : (frameIdsWithFields[0] || 0) });
     });
     var units = buildQuestionUnits(fields);
-    var known = {};
-    lastUnits.forEach(function (u) { known[u.id] = true; });
-    units.forEach(function (u) { if (!known[u.id]) { lastUnits.push(u); known[u.id] = true; } });
+    var known = Object.create(null);
+    lastUnits.forEach(function (u) { known[u.id] = u; });
+    units.forEach(function (u) {
+      if (known[u.id]) {
+        if (Core.requiresAnswerReview(u) || Core.requiresAnswerReview(known[u.id])) {
+          u.reviewRequired = true;
+          known[u.id].reviewRequired = true;
+        }
+      } else {
+        lastUnits.push(u);
+        known[u.id] = u;
+      }
+    });
     var profile = gatherProfile();
     var queued = {};
     pendingNewUnits.forEach(function (u) { queued[u.id] = true; });
     units.forEach(function (u) {
-      if (!unitCovered(u, answers, profile) && !queued[u.id]) pendingNewUnits.push(u);
+      if (!unitCovered(u, answers, profile) && !queued[u.id] && !suggestions[u.id]) pendingNewUnits.push(u);
     });
     if (pendingNewUnits.length) {
       if (newUnitsTimer) clearTimeout(newUnitsTimer);
@@ -1843,6 +1947,7 @@ function fillCurrentStepOnce(initialAnswers) {
   return activeTab()
     .then(function (t) {
       tab = t;
+      suggestions = Object.assign(Object.create(null), reviewForPage(tab));
       return ensureTabFrames(tab);
     })
     .then(function (frameIds) {
@@ -1878,6 +1983,7 @@ function fillCurrentStepOnce(initialAnswers) {
     })
     .then(function (harvested) {
       if (Object.keys(harvested).length) {
+        Object.keys(harvested).forEach(function (id) { delete suggestions[id]; });
         var learnedPage = learnAnswers(answers, harvested, lastUnits);
         answers = learnedPage.answers;
         if (learnedPage.changed) {
@@ -1910,7 +2016,7 @@ function fillCurrentStepOnce(initialAnswers) {
       // Covered fields are already filling on the page; ask the provider
       // about the rest in parallel and stream the answers in.
       var profile = gatherProfile();
-      var missing = lastUnits.filter(function (u) { return !unitCovered(u, answers, profile); });
+      var missing = lastUnits.filter(function (u) { return !unitCovered(u, answers, profile) && !suggestions[u.id]; });
       var aiReady;
       try { requireApiKey(); }
       catch (e) {
@@ -1925,16 +2031,14 @@ function fillCurrentStepOnce(initialAnswers) {
           setStatus("Filling covered fields now; asking your provider about " + missing.length + " more field(s)…");
           $("outputArea").value = "";
           aiReady = generateAnswers(missing)
-            .then(function (map) {
-              if (!Object.keys(map).length) {
+            .then(function (generated) {
+              if (sessionDone || userCancelled) return;
+              var count = applyGeneratedAnswers(generated);
+              if (!count && !Object.keys(generated.review).length) {
                 noteParts.push("AI returned no usable answers for " + missing.length + " field(s) — I'll ask you about those below.");
                 return;
               }
-              var learned = learnAnswers(answers, map, lastUnits);
-              answers = learned.answers;
-              saveSoon({ answers: answers });
-              noteParts.push("AI answered " + Object.keys(map).length + " field(s) on this page (including radio/checkbox groups).");
-              sendFillMore();
+              if (count) noteParts.push("AI answered " + count + " field(s) on this page (including radio/checkbox groups).");
             })
             .catch(function (err) {
               noteParts.push("AI answers failed (" + err.message + "); I'll ask you about anything still uncovered below.");
@@ -1960,7 +2064,9 @@ function fillCurrentStepOnce(initialAnswers) {
         (r.skipped || []).forEach(function (x) { merged.skipped.push(x); });
       });
       cleanup();
-      var ua = unansweredUnits(lastUnits, answers, gatherProfile());
+      answerPage = tab;
+      answerReview = { tab: tab, suggestions: suggestions };
+      var ua = unansweredUnits(lastUnits, answers, gatherProfile(), suggestions);
       return {
         merged: merged, answers: answers, tab: tab,
         cancelled: userCancelled,
@@ -2069,8 +2175,9 @@ function runFillFlow() {
     })
     .then(function () {
       renderFillResult(allMerged, notes.join(" "));
-      var ua = unansweredUnits(lastUnits, finalAnswers, gatherProfile());
-      renderUnanswered(ua.units, ua.notes);
+      var suggestions = reviewForPage(answerPage);
+      var ua = unansweredUnits(lastUnits, finalAnswers, gatherProfile(), suggestions);
+      renderUnanswered(ua.units, ua.notes, suggestions);
       if (ua.units.length) {
         setStatus(ua.units.length + " field(s) still need your answer — see \"Needs your answer\" below.");
       } else if (autoAdvanceEnabled()) {
@@ -2264,54 +2371,88 @@ if ($("exportProfileBtn")) {
   $("exportProfileBtn").addEventListener("click", function () {
     chrome.storage.local.get("answers").then(function (stored) {
       var payload = {
+        version: 1,
         exportedAt: new Date().toISOString(),
         profile: gatherProfile(),
         resumeText: $("resumeArea").value,
-        answers: (stored && stored.answers) || {}
+        answers: (stored && stored.answers) || {},
+        jobDraft: gatherJob(),
+        savedJobs: savedJobs,
+        activeJobId: activeJobId
       };
       var blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json;charset=utf-8" });
       var a = document.createElement("a");
       a.href = URL.createObjectURL(blob);
-      a.download = "hasslifi-profile-backup.json";
+      a.download = "hasslifi-workspace-backup.json";
       a.click();
       setTimeout(function () { URL.revokeObjectURL(a.href); }, 2000);
-      setStatus("Exported profile, resume, and saved answers to hasslifi-profile-backup.json.", "ok");
-    });
+      setStatus("Exported your workspace backup.", "ok");
+    }).catch(function (err) { setStatus("Could not export backup. " + err.message, "error"); });
   });
 }
+
+function confirmWorkspaceRestore(backup) {
+  var dialog = $("restoreBackupDialog");
+  var parts = [];
+  if (backup.profile) parts.push("profile");
+  if (backup.resumeText !== undefined) parts.push("resume");
+  if (backup.answers) parts.push("screening answers");
+  if (backup.jobDraft) parts.push("job draft");
+  if (backup.savedJobs) parts.push("Tracker jobs and outputs");
+  $("restoreBackupSummary").textContent = "This will replace the following in this browser: " + parts.join(", ") + ".";
+  return new Promise(function (resolve) {
+    dialog.returnValue = "";
+    dialog.showModal();
+    dialog.addEventListener("close", function () { resolve(dialog.returnValue === "restore"); }, { once: true });
+  });
+}
+
 if ($("importProfileBtn") && $("importProfileFile")) {
   $("importProfileBtn").addEventListener("click", function () { $("importProfileFile").click(); });
   $("importProfileFile").addEventListener("change", function () {
     var file = this.files && this.files[0];
     this.value = "";
     if (!file) return;
+    $("importProfileBtn").disabled = true;
     file.text().then(function (raw) {
-      var data = JSON.parse(raw);
-      if (!data || typeof data !== "object") throw new Error("Invalid backup file.");
-      if (data.profile && typeof data.profile === "object") {
-        var normProf = Core.normalizeProfile(data.profile);
+      return Core.normalizeWorkspaceBackup(JSON.parse(raw));
+    }).then(function (backup) {
+      return confirmWorkspaceRestore(backup).then(function (confirmed) {
+        if (!confirmed) return null;
+        return chrome.storage.local.set(backup).then(function () { return backup; });
+      });
+    }).then(function (backup) {
+      if (!backup) return;
+      if (backup.profile) {
         PROFILE_FIELDS.forEach(function (k) {
           var el = $("p_" + k);
-          if (el && normProf[k] != null) el.value = normProf[k];
+          if (el) el.value = backup.profile[k] || "";
         });
-        saveProfile();
       }
-      if (typeof data.resumeText === "string") {
-        $("resumeArea").value = data.resumeText.slice(0, 60000);
-        saveResume();
+      if (backup.resumeText !== undefined) {
+        $("resumeArea").value = backup.resumeText;
       }
-      if (data.answers && typeof data.answers === "object") {
-        var cleanAns = {};
-        Object.keys(data.answers).forEach(function (k) {
-          if (typeof data.answers[k] === "string" && data.answers[k].trim()) cleanAns[k] = data.answers[k];
-        });
-        saveSoon({ answers: cleanAns });
-        renderSavedAnswers(cleanAns);
+      if (backup.answers) {
+        answerReview = null;
+        answerPage = null;
+        lastUnits = [];
+        renderUnanswered([]);
+        renderSavedAnswers(backup.answers);
       }
-      setStatus("Imported backup from " + file.name + ".", "ok");
-    }).catch(function () {
-      setStatus("Could not import backup — check that it is a valid Hasslifi Job backup JSON file.", "error");
-    });
+      if (backup.jobDraft) {
+        hasJobDraft = true;
+        fillJobFields(backup.jobDraft);
+      }
+      if (backup.savedJobs) {
+        savedJobs = backup.savedJobs;
+        activeJobId = backup.activeJobId;
+        renderTracker();
+        renderBoardResults();
+      }
+      setStatus("Restored backup from " + file.name + ".", "ok");
+    }).catch(function (err) {
+      setStatus("Could not restore backup. " + err.message, "error");
+    }).finally(function () { $("importProfileBtn").disabled = false; });
   });
 }
 
@@ -2353,10 +2494,9 @@ if (chrome.storage && chrome.storage.onChanged) {
   chrome.storage.onChanged.addListener(function (changes, area) {
     if (area !== "local") return;
     if (changes.answers) renderSavedAnswers(changes.answers.newValue || {});
-    if (!changes.capturedJob) return;
-    var incoming = changes.capturedJob.newValue;
-    var currentUrl = $("jobUrlInput").value;
-    if (incoming && incoming.url && incoming.url !== currentUrl && incoming.description) {
+    if (!changes.latestCapturedJob || hasJobDraft) return;
+    var incoming = changes.latestCapturedJob.newValue;
+    if (incoming && incoming.url && !$("jobUrlInput").value && incoming.description) {
       fillJobFields(incoming);
     }
   });
@@ -2365,7 +2505,7 @@ if (chrome.storage && chrome.storage.onChanged) {
 if (!document.querySelector('[role="tab"][aria-selected="true"]')) activateTab("tab-provider", false);
 
 if (chrome.storage && chrome.storage.local) {
-  chrome.storage.local.get(["settings", "settingsByProvider", "profile", "resumeText", "capturedJob", "uiTab", "jobSearch", "roleSearch", "savedJobs", "activeJobId", "autoAdvance"], function (stored) {
+  chrome.storage.local.get(["settings", "settingsByProvider", "profile", "resumeText", "jobDraft", "capturedJob", "latestCapturedJob", "uiTab", "jobSearch", "roleSearch", "savedJobs", "activeJobId", "autoAdvance"], function (stored) {
     stored = stored || {};
     if ($("autoAdvanceInput") && stored.autoAdvance != null) $("autoAdvanceInput").checked = !!stored.autoAdvance;
     // Per-provider slots; the legacy flat settings seed their provider's slot
@@ -2390,7 +2530,12 @@ if (chrome.storage && chrome.storage.local) {
       });
     }
     if (stored.resumeText) $("resumeArea").value = stored.resumeText;
-    if (stored.capturedJob) fillJobFields(stored.capturedJob);
+    var initialJob = stored.jobDraft || stored.capturedJob || stored.latestCapturedJob;
+    if (!hasJobDraft) {
+      if (initialJob) fillJobFields(initialJob);
+      hasJobDraft = !!stored.jobDraft;
+      if (!hasJobDraft && stored.capturedJob && !stored.capturedJob.capturedAt) saveJob();
+    }
     if (stored.jobSearch) {
       var savedSearch = stored.jobSearch;
       if (savedSearch.keywords) $("searchKeywordsInput").value = savedSearch.keywords;
@@ -2428,7 +2573,7 @@ if (chrome.storage && chrome.storage.local) {
     updateActiveJobBar();
     renderTracker();
     refreshSavedAnswers();
-    refreshJob(true);
+    if (!hasJobDraft && !initialJob) refreshJob(true);
   });
 } else {
   updateActiveJobBar();

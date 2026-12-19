@@ -323,7 +323,18 @@ assert.deepStrictEqual(
   "a@b.c"
 );
 assert.strictEqual(Core.normalizeProfile(null).email, "");
-assert.strictEqual(Core.PROFILE_KEYS.length, 14);
+assert.strictEqual(Core.PROFILE_KEYS.length, 17);
+
+const nameProfile = { fullName: "Ada Mary Lovelace", firstName: "Ada", middleName: "Mary", lastName: "Lovelace" };
+for (const [label, expected] of [["First name", "Ada"], ["Middle name", "Mary"], ["Middle initial", "M"],
+  ["Surname", "Lovelace"], ["School name", null], ["Reference first name", null], ["Username", null]]) {
+  assert.strictEqual(Core.matchField(label, nameProfile, { Name: nameProfile.fullName }), expected);
+}
+assert.strictEqual(Core.matchField("Name", nameProfile, {}, { autocomplete: "additional-name" }), "Mary");
+assert.strictEqual(Core.matchField("First name", nameProfile, {}, { section: "Emergency contact" }), null);
+assert.strictEqual(Core.matchField("Middle name", {fullName: "Ada Lovelace"}, {"Middle name": "Ada Lovelace"}), null);
+assert.strictEqual(Core.matchField("Family name", {fullName: "María de la Cruz"}, {}), null);
+assert.strictEqual(Core.matchField("Street address", {location: "London"}, {}), null);
 
 // formatSalary: JSON-LD MonetaryAmount shapes
 assert.strictEqual(
@@ -368,6 +379,15 @@ assert.strictEqual(up2.jobs[0].updatedAt, 2000);
 const up3 = Core.upsertSavedJob(up2.jobs, { title: "Engineer", company: "Acme", url: "", salary: "" }, 3000);
 assert.strictEqual(up3.jobs.length, 1);
 assert.strictEqual(up3.jobs[0].salary, "USD 100,000/year");
+const taggedJob = Core.upsertSavedJob(up3.jobs, { url: "https://x.com/j/1?utm_source=share&gh_src=123#apply" }, 3500);
+assert.strictEqual(taggedJob.job.id, up3.job.id);
+assert.strictEqual(taggedJob.inserted, false);
+assert.strictEqual(Core.normalizeJobUrl("https://x.com/jobs?location=X&jobId=AbC&utm_medium=email"),
+  "https://x.com/jobs?jobId=AbC&location=X");
+assert.strictEqual(Core.sameSavedJob(
+  { url: "https://x.com/jobs?jobId=AbC" }, { url: "https://x.com/jobs?jobId=abc" }), false);
+assert.strictEqual(Core.sameSavedJob({ url: "https://www.linkedin.com/jobs/view/123?trackingId=abc&trk=share" },
+  { url: "https://www.linkedin.com/jobs/view/123" }), true);
 // outputs append + cap bookkeeping
 const ap1 = Core.appendSavedOutput(up3.jobs, up3.job.id, { kind: "cover-letter", text: "Dear Acme…" }, 4000);
 assert.strictEqual(ap1.changed, true);
@@ -375,6 +395,49 @@ assert.strictEqual(ap1.jobs[0].outputs.length, 1);
 assert.strictEqual(ap1.jobs[0].outputs[0].kind, "cover-letter");
 assert.strictEqual(Core.appendSavedOutput(ap1.jobs, "nope", { kind: "x", text: "y" }, 5000).changed, false);
 assert.strictEqual(Core.appendSavedOutput(ap1.jobs, up3.job.id, { kind: "x", text: "  " }, 5000).changed, false);
+
+const workspace = Core.normalizeWorkspaceBackup(JSON.parse(JSON.stringify({
+  version: 1,
+  profile: { fullName: "Ada Lovelace" },
+  resumeText: "Resume text",
+  answers: { location: "London", Password: "ignored" },
+  settings: { apiKey: "test-key" },
+  jobDraft: { title: "Editor" },
+  savedJobs: [Object.assign({}, ap1.jobs[0], { status: "interviewing", notes: "Call Monday", score: 73 })],
+  activeJobId: up3.job.id
+})));
+assert.strictEqual(workspace.profile.fullName, "Ada Lovelace");
+assert.strictEqual(workspace.resumeText, "Resume text");
+assert.deepStrictEqual({ ...workspace.answers }, { location: "London" });
+assert.strictEqual(workspace.settings, undefined);
+assert.strictEqual(workspace.jobDraft.title, "Editor");
+assert.strictEqual(workspace.savedJobs[0].outputs[0].text, "Dear Acme…");
+assert.strictEqual(workspace.savedJobs[0].status, "interviewing");
+assert.strictEqual(workspace.savedJobs[0].notes, "Call Monday");
+assert.strictEqual(workspace.savedJobs[0].score, 73);
+assert.strictEqual(workspace.activeJobId, up3.job.id);
+assert.deepStrictEqual(Core.normalizeWorkspaceBackup({ resumeText: "Legacy" }), { resumeText: "Legacy" });
+assert.throws(() => Core.normalizeWorkspaceBackup({ version: 2, savedJobs: [] }), /Invalid/);
+assert.throws(() => Core.normalizeWorkspaceBackup({ version: 1, savedJobs: [{ id: "duplicate" }, { id: "duplicate" }] }), /Invalid/);
+
+const generatedAnswers = Core.partitionGeneratedAnswers({
+  question1: "Yes",
+  sponsorshipRequired: "Yes",
+  "What are your pay expectations?": "100000",
+  start: "June",
+  sensitive: "ignored",
+  unsolicited: "ignored"
+}, [
+  { id: "question1", question: "Are you legally authorised to work here?" },
+  { id: "sponsorshipRequired", question: "Choose an answer" },
+  { id: "pay", question: "What are your pay expectations?" },
+  { id: "start", question: "When can you start?" },
+  { id: "sensitive", question: "Passport number" }
+]);
+assert.deepStrictEqual({ ...generatedAnswers.accepted }, { start: "June" });
+assert.deepStrictEqual({ ...generatedAnswers.review }, {
+  question1: "Yes", sponsorshipRequired: "Yes", pay: "100000"
+});
 
 // Live boards: token parsing (names, URLs), API URLs, shape detection
 assert.deepStrictEqual(Core.parseBoardTokens("stripe, Figma\nhttps://boards.greenhouse.io/notion?x=1; stripe"), ["stripe", "figma", "notion"]);

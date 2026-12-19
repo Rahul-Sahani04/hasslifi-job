@@ -576,6 +576,7 @@
         // "Construction"); the governing question is in `groupLabel`.
         label: isChoice ? labelFor(el) : (humanLabelFor(el) || prettyName(el)),
         groupLabel: groupLabel,
+        section: nameFieldHints(el).section,
         groupKey: groupKeyFor(el, idx, groupLabel),
         context: contextFor(el),
         name: el.name || "",
@@ -825,10 +826,19 @@
     return false;
   }
 
+  function nameFieldHints(el) {
+    var section = el.closest("fieldset");
+    var legend = section && section.querySelector("legend");
+    return { name: el.name, elId: el.id, autocomplete: el.getAttribute("autocomplete") || "",
+      section: legend ? textOf(legend) : "" };
+  }
+
   function resolveComboboxAnswer(el, profile, answers, idx) {
     var groupLabel = groupLabelFor(el);
     var groupKey = groupKeyFor(el, idx, groupLabel);
     var humanLabel = humanLabelFor(el);
+    var personalName = Core.resolveNameField(humanLabel || labelFor(el), profile, answers, nameFieldHints(el));
+    if (personalName !== undefined) return personalName;
     function clean(v) {
       if (v == null) return null;
       var s = String(v).trim();
@@ -956,6 +966,8 @@
       return cleanAnswer(Core.matchField(candidate, profile, {}, fieldHints));
     }
 
+    var personalName = isChoice ? undefined :
+      Core.resolveNameField(displayLabel, profile, answers, nameFieldHints(el));
     if (isChoice) {
       // Order matters: an answer stored for the whole group beats profile
       // inference from the group question, which beats legacy per-option
@@ -1023,7 +1035,7 @@
     if (isComboboxEl(el)) {
       // Sync attempt for the one-shot path; the session path intercepts
       // comboboxes earlier with the async polling variant above.
-      var cbAnswer =
+      var cbAnswer = personalName !== undefined ? personalName :
         answerByKey(groupKey) ||
         answerByKey(humanLabel) ||
         answerByKey(groupLabel) ||
@@ -1037,7 +1049,7 @@
     }
 
     if (el.tagName === "SELECT") {
-      var selAnswer =
+      var selAnswer = personalName !== undefined ? personalName :
         answerByKey(groupKey) ||
         answerByKey(humanLabel) ||
         answerByKey(groupLabel) ||
@@ -1047,10 +1059,8 @@
       var wanted = Core.norm ? Core.norm(selAnswer) : String(selAnswer).toLowerCase();
       for (var i = 0; i < el.options.length; i++) {
         var opt = el.options[i];
-        var hay = Core.norm ? Core.norm(opt.text + " " + opt.value) : (opt.text + " " + opt.value).toLowerCase();
         var hayText = Core.norm ? Core.norm(opt.text) : String(opt.text).toLowerCase();
-        var phraseHit = Core.containsPhrase ? Core.containsPhrase(wanted, hayText) : false;
-        if (hay === wanted || hay.indexOf(wanted) >= 0 || wanted.indexOf(hay) >= 0 || phraseHit) {
+        if (wanted && !opt.disabled && opt.value && (hayText === wanted || Core.norm(opt.value) === wanted)) {
           el.value = opt.value;
           el.dispatchEvent(new Event("input", { bubbles: true }));
           el.dispatchEvent(new Event("change", { bubbles: true }));
@@ -1060,7 +1070,7 @@
       return { label: displayLabel, skipped: "no-matching-option" };
     }
 
-    var value =
+    var value = personalName !== undefined ? personalName :
       answerByKey(groupKey) ||
       answerByKey(el.id) ||
       answerByKey(humanLabel) ||

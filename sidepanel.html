@@ -149,18 +149,25 @@
           <button id="saveJobBtn" class="btn-primary" type="button">Save job to Tracker</button>
         </div>
         <p class="hint" id="saveJobHint">Saving keeps this posting, its application status, match score, and everything you generate for it in the Tracker tab, stored only in this browser.</p>
-        <label for="jobDescArea">Description (auto-captured, or paste it here)
+        <label for="jobDescArea">Description
           <textarea id="jobDescArea" name="jobDescription" rows="9" placeholder="Open a job posting, then press Capture. If Chrome blocks reading the page, paste the posting text here."></textarea>
         </label>
       </section>
 
       <section role="tabpanel" id="panel-tracker" class="panel" aria-labelledby="tab-tracker" tabindex="0" hidden>
         <h2>Saved jobs</h2>
-        <p class="hint">Jobs you save from the Job tab (or generate against) appear here with their status, match score, and generated outputs. Everything stays in this browser; export a CSV backup any time.</p>
         <div class="actions">
           <button id="exportJobsBtn" class="btn-secondary" type="button">Export jobs CSV</button>
         </div>
+        <label for="trackerSearch">Search by role or company
+          <input id="trackerSearch" type="search" autocomplete="off" />
+        </label>
+        <label for="trackerStatus">Application status
+          <select id="trackerStatus"><option value="">All statuses</option></select>
+        </label>
+        <p id="trackerCount" class="hint" role="status"></p>
         <div id="trackerList"></div>
+        <p id="trackerNoMatches" class="hint" hidden>No jobs match these filters.</p>
         <p class="hint" id="trackerEmpty">No saved jobs yet. Capture a posting in the Job tab, then press “Save job to Tracker”.</p>
       </section>
 
@@ -168,6 +175,9 @@
         <h2>Your profile</h2>
         <div class="grid">
           <label for="p_fullName">Full name <input id="p_fullName" name="fullName" autocomplete="name" /></label>
+          <label for="p_firstName">Given name <input id="p_firstName" autocomplete="given-name" /></label>
+          <label for="p_middleName">Middle name <input id="p_middleName" autocomplete="additional-name" /></label>
+          <label for="p_lastName">Family name <input id="p_lastName" autocomplete="family-name" /></label>
           <label for="p_email">Email <input id="p_email" name="email" type="email" autocomplete="email" spellcheck="false" /></label>
           <label for="p_phone">Phone <input id="p_phone" name="phone" type="tel" inputmode="tel" autocomplete="tel" /></label>
           <label for="p_location">Location (city, country) <input id="p_location" name="location" autocomplete="address-level2" /></label>
@@ -202,8 +212,8 @@
           </div>
         </details>
         <div class="actions profile-backup">
-          <button id="exportProfileBtn" class="btn-secondary" type="button">Export backup (.json)</button>
-          <button id="importProfileBtn" class="btn-secondary" type="button">Import backup (.json)</button>
+          <button id="exportProfileBtn" class="btn-secondary" type="button">Export workspace backup (.json)</button>
+          <button id="importProfileBtn" class="btn-secondary" type="button">Restore from backup (.json)</button>
           <input id="importProfileFile" type="file" accept=".json,application/json" hidden />
         </div>
       </section>
@@ -238,7 +248,7 @@
         <div id="fillSummary" class="msg" aria-live="polite"></div>
         <section id="unansweredBox" aria-labelledby="unansweredHeading" hidden>
           <h3 id="unansweredHeading">Needs your answer</h3>
-          <p class="hint">These could not be answered from your profile, resume, or the AI. Answer here (saved and reused next time this question appears) or fill a field on the page itself, then press “Remember page fills”.</p>
+          <p class="hint">Answer missing questions and review AI suggestions here. You can also answer on the page and press “Remember page fills”.</p>
           <div id="unansweredList"></div>
           <div class="actions">
             <button id="saveManualBtn" class="btn-primary" type="button">Save answers &amp; fill page</button>
@@ -247,6 +257,17 @@
         </section>
       </section>
     </main>
+
+    <dialog id="restoreBackupDialog" aria-labelledby="restoreBackupTitle">
+      <form method="dialog">
+        <h2 id="restoreBackupTitle">Restore backup</h2>
+        <p id="restoreBackupSummary"></p>
+        <div class="actions">
+          <button class="btn-secondary" value="cancel" autofocus>Cancel</button>
+          <button class="btn-primary" value="restore">Restore backup</button>
+        </div>
+      </form>
+    </dialog>
 
     <script src="lib/core.js"></script>
     <script src="sidepanel.js"></script>

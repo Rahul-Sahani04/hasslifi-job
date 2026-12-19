@@ -190,7 +190,7 @@ chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
       workType: String(msg.job.workType || "").slice(0, 120),
       capturedAt: Date.now()
     };
-    chrome.storage.local.set({ capturedJob: job }, function () {
+    chrome.storage.local.set({ latestCapturedJob: job }, function () {
       if (chrome.runtime.lastError) console.warn(chrome.runtime.lastError.message);
     });
     return undefined;

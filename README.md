@@ -27,8 +27,8 @@ The side panel has seven tabs, in workflow order:
 - **Job** — the posting on the current tab, captured or pasted, plus Save to Tracker.
 - **Tracker** — your saved jobs with application status, notes, match scores,
   and the texts generated for each job.
-- **Profile** — who you are: profile fields, resume text, saved screening answers
-  manager, and JSON profile/answers backup.
+- **Profile** — profile fields, resume text, saved screening answers, and
+  workspace backup and restore.
 - **Generate** — match analysis, ATS keyword coverage, tailored LaTeX resume,
   cover letter, and screening answers.
 - **Fill** — autofill the application form on the current page (with optional
@@ -80,7 +80,8 @@ The side panel has seven tabs, in workflow order:
   posted date, employment type, and work type (`jobLocationType`, or Remote
   when the posting declares remote locations). All fields are editable.
 - **Tracker** — "Save job to Tracker" (Job tab) keeps the posting in the
-  Tracker tab with:
+  Tracker tab, where you can search by title or company and filter by
+  application status. Each job keeps:
   - an application status you change on the card
     (saved → applied → interviewing → offer / rejected / skipped),
   - free-text notes,
@@ -89,12 +90,12 @@ The side panel has seven tabs, in workflow order:
     against the current job saves it if it isn't tracked yet and attaches the
     output; click an output on the card to reload it into the Generate tab
     (tailored resumes download as `.tex` as before).
-  Jobs dedupe by normalized URL, falling back to title+company. Re-saving or
-  re-generating never resets status, score, notes, or saved outputs. Deleting
-  a card (with confirmation) removes its outputs too. **Export jobs CSV**
-  downloads a backup (title/company/location/url/salary/dates/type/status/
-  score/notes/output count). Everything is local-only — CSV export is your
-  backup if browser storage is ever cleared.
+  Jobs dedupe by normalized URL, ignoring known tracking parameters, and
+  fall back to title and company when one record has no URL. Generated
+  outputs attach to the job selected when generation starts. Automatic
+  captures leave a saved Job draft in place. **Export jobs CSV** downloads
+  a spreadsheet summary. Use the workspace JSON backup to restore jobs and
+  their generated outputs.
 
 ### Generate
 
@@ -119,10 +120,11 @@ The side panel has seven tabs, in workflow order:
   text returns JSON (name, email, phone, links, location, etc.) and fills the
   profile fields for review. Values are copied only if stated in the resume;
   fields it doesn't state are left unchanged.
-- **Saved screening answers manager & JSON backup** — expand **Saved screening
-  answers** in the Profile tab to filter, edit, delete, or clear answers learned
-  from previous forms. Export or import your full profile, resume, and saved
-  answers as a `.json` backup at any time.
+- **Workspace backup and restore** — the Profile tab exports your profile,
+  resume, saved answers, Job draft, and Tracker records with their generated
+  outputs to a local JSON file. API credentials stay in provider settings.
+  The restore dialog lists the data it will replace. Older profile JSON files
+  still import. Expand **Saved screening answers** to manage answers separately.
 
 ### Fill the application
 
@@ -136,10 +138,11 @@ The side panel has seven tabs, in workflow order:
 - **Autofill** — fills matching inputs/selects/radios/checkboxes from your
   profile + saved answers, with React-friendly input events. If a field on
   the current page is covered by neither, **Fill first asks your provider to
-  answer just those fields** (when an API key is set), saves the answers, and
-  then fills — so a new page of a multi-step form does not need a separate
-  manual step first. Options the answer did not pick are reported as "Not
-  selected", not as fields to do yourself.
+  answer just those fields** when an API key is set. New AI suggestions about
+  work authorization, sponsorship, or pay appear under **Needs your answer**
+  for review. They are saved and filled after you confirm an answer there.
+  Auto-advance pauses while review is pending. Profile values and previously
+  saved answers remain available to Fill.
 - **Ask-you fallback** — anything still unanswered after profile, saved
   answers, and the AI (or an AI answer matching no option) is presented in
   the panel under **Needs your answer**: text questions as text boxes,
@@ -173,8 +176,8 @@ The side panel has seven tabs, in workflow order:
 ## What is intentionally out of scope (v0.1.0)
 
 - Accounts/sign-in, entitlements/paywall, goals, web app, and any
-  cross-device sync. The Tracker is local to this browser (export CSV to back
-  it up).
+  cross-device sync. The Tracker is local to this browser, with backup and
+  restore available from Profile.
 - Tailored `.docx`/`.pdf` attachment — tailor output is LaTeX source (`.tex`);
   compile it yourself for a PDF and attach that file yourself.
 - `.docx`/`.pdf` resume file parsing — paste the resume text, or upload
