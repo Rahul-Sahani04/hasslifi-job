@@ -59,9 +59,11 @@ The side panel has seven tabs, in workflow order:
     `https://boards.greenhouse.io/stripe`), or pick a board type.
     **Auto** tries Greenhouse → Lever → Ashby per slug until one returns that
     provider's JSON shape (a recognized board with zero openings counts).
-  - The Find keyword and location fields filter results locally (deduplicated
-    by URL; title matches outweigh body matches). The recency filter does not
-    apply to board results. At most the first 100 matches are shown.
+  - Adjust keywords, location and experience after fetching to refine the list
+    locally. **Remote only** uses the board's work type or location. **Hide
+    tracked jobs** removes postings already in Tracker. Results are deduplicated
+    by URL and ranked with more weight on title matches. The panel shows the
+    first 100 matches. The recency filter applies to search links only.
   - Each listing shows title/company/location/work type/salary/posted date and
     the source board, with **Load in Job tab** (fills every field, including
     the description when the board API provides one) and **Save to Tracker**
@@ -79,26 +81,36 @@ The side panel has seven tabs, in workflow order:
   shows salary (formatted from `baseSalary`, e.g. `USD 80,000–120,000/year`),
   posted date, employment type, and work type (`jobLocationType`, or Remote
   when the posting declares remote locations). All fields are editable.
-- **Tracker** — "Save job to Tracker" (Job tab) keeps the posting in the
-  Tracker tab, where you can search by title or company and filter by
-  application status. Each job keeps:
+- **Tracker** — **Save to Tracker** in Job keeps the posting locally. Search by
+  title, company, location or notes and filter by application status. Sort by
+  latest update, match score, follow-up date or company. Each job keeps
   - an application status you change on the card
     (saved → applied → interviewing → offer / rejected / skipped),
-  - free-text notes,
+  - notes and an optional follow-up date. **Due** shows reminders for today and
+    earlier in your local timezone. Clear or move the date after following up,
   - the match score, once you run **Analyze match** for that job,
   - every Analyze/Tailor/Cover-letter text you generate for it — generating
     against the current job saves it if it isn't tracked yet and attaches the
     output; click an output on the card to reload it into the Generate tab
     (tailored resumes download as `.tex` as before).
   Jobs dedupe by normalized URL, ignoring known tracking parameters, and
-  fall back to title and company when one record has no URL. Generated
+  fall back to title and company when one record has no URL. Pasted jobs
+  with incomplete titles or companies and no URL also use the saved description. Generated
   outputs attach to the job selected when generation starts. Automatic
-  captures leave a saved Job draft in place. **Export jobs CSV** downloads
+  captures leave a saved Job draft in place. **Export CSV** downloads
   a spreadsheet summary. Use the workspace JSON backup to restore jobs and
   their generated outputs.
 
 ### Generate
 
+- **Prepare application** — open Generate from the Job tab to tailor a resume
+  or resume a draft. Expand **Compare with profile resume** to check the
+  proposed text against your current profile. **Save edits to Tracker** keeps a
+  new version with the job. Tracker keeps the last 20 outputs per job, including
+  earlier versions. Download the edited `.tex` file for compilation.
+  **Save & continue to Fill** saves pending edits before opening Fill.
+  With a saved draft, choose **Continue to Fill**. Start autofill from the form
+  with **Fill this page**.
 - **Match analysis** — score, strong matches, gaps, and ATS keywords, grounded
   in your resume only. The numeric score is parsed out and stored on the
   Tracker card.
@@ -106,17 +118,26 @@ The side panel has seven tabs, in workflow order:
   terms (including multi-word phrases and one-off capitalized tools like
   Kubernetes) ranked by frequency in the job description, reported as present
   in or missing from your resume text, with a frequency-weighted coverage %.
+  With a supported tailored resume open for this job, the check compares
+  your profile and edited draft using the text from the print preview.
   No provider call and no quota used. "Missing" terms are worth adding only
   where you genuinely have that experience.
 - **Tailor resume** — rewrites your resume text toward the job's keywords as
   **LaTeX code** (complete `.tex`, using the sample template skeleton in
   `docs/sample-latex-resume.md`: `\employer`, `\project`, `\techstack`,
-  `\education` commands), downloaded via **Download .tex** — compile it
-  yourself (Overleaf/TeX Live) for a PDF. Prompts forbid inventing employers,
+  `\education` commands), downloaded via **Download .tex**. Prompts forbid inventing employers,
   dates, degrees, or metrics, require escaping LaTeX specials, and the output
   is fence-stripped so it downloads as clean `.tex` source.
 - **Cover letter** — generated from the same facts, max ~350 words.
-- **Extract profile from resume** — one provider call over your pasted resume
+- **Print / Save PDF** — preview the edited resume or cover letter and choose
+  Save as PDF in the browser print dialog. The local preview formats text from
+  the Hasslifi template. For full TeX formatting or other macros, download
+  the source and compile it separately. Attach the resulting file manually.
+- **Import a resume** — Profile accepts plain text, Markdown and unencrypted
+  Word `.docx` files up to 10 MB. Word import reads the main document text
+  locally. Check contacts and formatting, especially if the file used headers,
+  text boxes or images. The editor imports up to 60,000 characters.
+- **Extract profile from resume** — one provider call over your resume
   text returns JSON (name, email, phone, links, location, etc.) and fills the
   profile fields for review. Values are copied only if stated in the resume;
   fields it doesn't state are left unchanged.
@@ -128,6 +149,7 @@ The side panel has seven tabs, in workflow order:
 
 ### Fill the application
 
+- **Mark as applied** updates a saved job in Tracker after you submit on the site.
 - **Screening answers** — reads the visible form fields on the application page
   and asks your provider to answer them, saved locally keyed by field/group
   (radio and checkbox groups are asked once, with the group question and its
@@ -185,10 +207,7 @@ The side panel has seven tabs, in workflow order:
 - Accounts/sign-in, entitlements/paywall, goals, web app, and any
   cross-device sync. The Tracker is local to this browser, with backup and
   restore available from Profile.
-- Tailored `.docx`/`.pdf` attachment — tailor output is LaTeX source (`.tex`);
-  compile it yourself for a PDF and attach that file yourself.
-- `.docx`/`.pdf` resume file parsing — paste the resume text, or upload
-  `.txt`/`.md`; text resumes can then use **Extract profile from resume**.
+- Automatic attachment of documents, PDF import, and legacy Word `.doc` import.
 - LinkedIn Easy Apply multi-step automation and learned-answer syncing.
 - Auto-submit of any application.
 - Universal support for custom widgets. Fill handles native controls and

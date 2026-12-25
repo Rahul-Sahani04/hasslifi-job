@@ -1,6 +1,8 @@
 "use strict";
 const assert = require("assert");
 const Core = require("../lib/core.js");
+const fs = require("node:fs");
+const path = require("node:path");
 
 // Provider endpoints
 assert.strictEqual(
@@ -297,6 +299,46 @@ assert.strictEqual(
   "\\documentclass{article}\n\\end{document}"
 );
 assert.strictEqual(Core.stripCodeFence("  plain text  "), "plain text");
+assert.strictEqual(Core.stripCodeFence("```latex\n\n```"), "");
+assert.strictEqual(Core.stripCodeFence("```tex\r\n```"), "");
+
+// Preview is a restricted text renderer for the supplied resume template.
+const template = fs.readFileSync(path.join(__dirname, "../docs/sample-latex-resume.md"), "utf8");
+const preview = Core.resumePrintBlocks(template);
+assert.deepStrictEqual(preview[0], { kind: "name", text: "Full Name" });
+assert.strictEqual(preview.filter(block => block.kind === "item").length, 9);
+assert.ok(preview.some(block => block.text === "Certifications & Achievements"));
+assert.ok(preview.some(block => block.text === "Start Month Year – End Month Year"));
+assert.ok(preview.every(block => !block.text.includes("\\newcommand")));
+const previewBody = body => Core.resumePrintBlocks("\\begin{document}" + body + "\\end{document}");
+assert.strictEqual(previewBody("\\header{Work}\\employer{A}{B}{}{}{\\item \\textbf{Cut} costs by 5\\%}").at(-1).text,
+  "Cut costs by 5%");
+assert.throws(() => previewBody("\\input{another-file}"), /template/);
+assert.throws(() => previewBody("\\header{Unfinished"), /template/);
+assert.throws(() => Core.resumePrintBlocks("incomplete"), /complete resume/);
+
+// A minimal stored ZIP entry exercises the DOCX directory offsets and limits.
+const wordName = Buffer.from("word/document.xml");
+const wordXml = Buffer.from("<document/>");
+const directory = 30 + wordName.length + wordXml.length;
+const directoryEnd = directory + 46 + wordName.length;
+const archive = Buffer.alloc(directoryEnd + 22);
+archive.writeUInt32LE(0x04034b50, 0);
+archive.writeUInt16LE(wordName.length, 26);
+wordName.copy(archive, 30);
+wordXml.copy(archive, 30 + wordName.length);
+archive.writeUInt32LE(0x02014b50, directory);
+archive.writeUInt32LE(wordXml.length, directory + 20);
+archive.writeUInt32LE(wordXml.length, directory + 24);
+archive.writeUInt16LE(wordName.length, directory + 28);
+wordName.copy(archive, directory + 46);
+archive.writeUInt32LE(0x06054b50, directoryEnd);
+archive.writeUInt16LE(1, directoryEnd + 10);
+archive.writeUInt32LE(directory, directoryEnd + 16);
+assert.deepStrictEqual(Buffer.from(Core.wordDocumentPart(archive.buffer).bytes), wordXml);
+archive.writeUInt32LE(5 * 1024 * 1024, directory + 24);
+assert.throws(() => Core.wordDocumentPart(archive.buffer), /docx/);
+assert.throws(() => Core.wordDocumentPart(new ArrayBuffer(4)), /docx/);
 
 // Resume -> profile extraction: prompt forbids invented/inferred values.
 const extractMsgs = Core.profileExtractMessages("Ada Lovelace\nada@example.com\n5 years experience");
@@ -388,6 +430,19 @@ assert.strictEqual(Core.sameSavedJob(
   { url: "https://x.com/jobs?jobId=AbC" }, { url: "https://x.com/jobs?jobId=abc" }), false);
 assert.strictEqual(Core.sameSavedJob({ url: "https://www.linkedin.com/jobs/view/123?trackingId=abc&trk=share" },
   { url: "https://www.linkedin.com/jobs/view/123" }), true);
+// Reopening and revising a pasted posting should keep its original Tracker record.
+const pasted = Core.upsertSavedJob([], { description: "Build dashboards." }, 3600);
+const generated = Core.appendSavedOutput(pasted.jobs, pasted.job.id,
+  { kind: "tailored-resume", text: "First draft" }, 3700);
+const reopened = Core.upsertSavedJob(generated.jobs, { description: " Build dashboards.\n" }, 3800);
+assert.strictEqual(reopened.job.id, pasted.job.id);
+assert.strictEqual(Core.sameSavedJob(pasted.job, { description: "Build APIs." }), false);
+assert.strictEqual(Core.sameSavedJob(pasted.job, { url: "https://x.com/2", description: "Build dashboards." }), false);
+assert.strictEqual(Core.sameSavedJob({}, {}), false);
+const revised = Core.appendSavedOutput(reopened.jobs, reopened.job.id,
+  { kind: "tailored-resume", text: "Reviewed draft" }, 3900);
+const restored = Core.normalizeWorkspaceBackup({ version: 1, savedJobs: revised.jobs });
+assert.deepStrictEqual(restored.savedJobs[0].outputs.map(output => output.text), ["First draft", "Reviewed draft"]);
 // outputs append + cap bookkeeping
 const ap1 = Core.appendSavedOutput(up3.jobs, up3.job.id, { kind: "cover-letter", text: "Dear Acme…" }, 4000);
 assert.strictEqual(ap1.changed, true);
@@ -416,6 +471,23 @@ assert.strictEqual(workspace.savedJobs[0].status, "interviewing");
 assert.strictEqual(workspace.savedJobs[0].notes, "Call Monday");
 assert.strictEqual(workspace.savedJobs[0].score, 73);
 assert.strictEqual(workspace.activeJobId, up3.job.id);
+assert.strictEqual(workspace.savedJobs[0].followUp, "");
+assert.strictEqual(Core.followUpDate("2024-02-29"), "2024-02-29");
+assert.strictEqual(Core.followUpDate("2026-02-29"), "");
+const pipeline = [
+  { id: "one", company: "C", status: "saved", notes: "Call manager", followUp: "2026-01-01" },
+  { id: "two", company: "A", status: "applied", location: "Delhi", score: 0, followUp: "2026-01-02" },
+  { id: "three", company: "B", status: "interviewing", score: 95 }
+];
+const followUps = Core.normalizeWorkspaceBackup({ version: 1, savedJobs: pipeline }).savedJobs;
+const dueJobs = Core.trackerView(followUps, "", "due", "followUp", "2026-01-01");
+assert.deepStrictEqual(dueJobs.counts, { saved: 1, applied: 1, due: 1 });
+assert.deepStrictEqual(dueJobs.jobs.map(job => job.id), ["one"]);
+assert.strictEqual(Core.trackerView(followUps, "call", "", "company", "2026-01-02").jobs.length, 1);
+assert.strictEqual(Core.trackerView(followUps, "delhi", "applied", "recent", "2026-01-02").jobs[0].id, "two");
+assert.deepStrictEqual(Core.trackerView(followUps, "", "", "score", "2026-01-02").jobs.map(job => job.id),
+  ["three", "two", "one"]);
+assert.strictEqual(followUps[0].id, "one");
 assert.deepStrictEqual(Core.normalizeWorkspaceBackup({ resumeText: "Legacy" }), { resumeText: "Legacy" });
 assert.throws(() => Core.normalizeWorkspaceBackup({ version: 2, savedJobs: [] }), /Invalid/);
 assert.throws(() => Core.normalizeWorkspaceBackup({ version: 1, savedJobs: [{ id: "duplicate" }, { id: "duplicate" }] }), /Invalid/);
@@ -491,6 +563,8 @@ assert.strictEqual(Core.filterBoardJobs(mixed, "", "").length, 3);
 assert.strictEqual(Core.filterBoardJobs(mixed, "react", "").length, 2);
 assert.strictEqual(Core.filterBoardJobs(mixed, "react", "india").length, 1);
 assert.strictEqual(Core.filterBoardJobs(mixed, "react", "remote").length, 1);
+const rankedPosts = [{ title: "Engineer", description: "C++" }, { title: "C++ developer" }, { title: "Accountant" }];
+assert.deepStrictEqual(Core.filterBoardJobs(rankedPosts, '"C++"', ""), [rankedPosts[1], rankedPosts[0]]);
 
 // Experience levels: each level ORs its wordings; several levels union.
 const levelJobs = [

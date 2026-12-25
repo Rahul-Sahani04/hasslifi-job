@@ -1257,7 +1257,10 @@
     var out = [];
     all.forEach(function (el, idx) {
       if (!visibleFillField(el)) return;
-      out.push({ el: el, idx: idx, key: groupKeyFor(el, idx, groupLabelFor(el)) });
+      var key = groupKeyFor(el, idx, groupLabelFor(el));
+      // Share answers by group, but track each option as its own DOM target.
+      var target = JSON.stringify(isChoiceEl(el) ? [key, fieldTypeOf(el), el.value, labelFor(el)] : [key]);
+      out.push({ el: el, idx: idx, key: key, target: target });
     });
     return out;
   }
@@ -1296,11 +1299,13 @@
   async function processItem(sess, item) {
     // The page may have re-rendered since this item was queued (Ashby/React
     // remounts fields): fill the node that is in the DOM now, not a stale one.
-    var current = scanFieldEls().filter(function (s) { return s.key === item.key; })[0];
+    var fields = scanFieldEls();
+    var current = fields.find(function (field) { return field.el === item.el; }) ||
+      fields.find(function (field) { return field.target === item.target; });
     if (current) item = current;
     else if (!item.el.isConnected) {
       sess.processed++;
-      sess.retryKeys[item.key] = { id: item.key, options: r.options, label: item.key, reason: "no-answer" };
+      sess.retryKeys[item.key] = { id: item.key, label: item.key, reason: "no-answer" };
       sessionProgress(sess);
       return;
     }
@@ -1344,21 +1349,19 @@
     var fresh = [];
     var replaced = [];
     scanned.forEach(function (item) {
-      var isNew = !sess.knownKeys[item.key];
-      var elChanged = !isNew && sess.elByKey[item.key] && sess.elByKey[item.key] !== item.el;
-      if (isNew) {
-        sess.elByKey[item.key] = item.el;
-        sess.knownKeys[item.key] = true;
+      var previous = sess.elByTarget[item.target];
+      if (!previous) {
+        sess.elByTarget[item.target] = item.el;
         fresh.push(item);
-      } else if (elChanged) {
-        sess.elByKey[item.key] = item.el;
+      } else if (previous !== item.el) {
+        sess.elByTarget[item.target] = item.el;
         // Same question, new DOM node (framework remounted the field):
         // refill only if we haven't already hit the per-key attempt/remount cap,
         // so a framework that remounts on every failed fill cannot loop forever.
-        var remountCount = (sess.remounts[item.key] || 0) + 1;
+        var remountCount = (sess.remounts[item.target] || 0) + 1;
         var attemptCount = sess.attempts[item.key] || 0;
         if (remountCount <= 2 && attemptCount < 2) {
-          sess.remounts[item.key] = remountCount;
+          sess.remounts[item.target] = remountCount;
           replaced.push(item);
         }
       }
@@ -1419,7 +1422,7 @@
       answers: msg.answers || {},
       cancelled: false, ending: false,
       filled: [], skipped: [], queue: [],
-      filledKeys: {}, retryKeys: {}, knownKeys: {}, elByKey: {}, filledEls: {},
+      filledKeys: {}, retryKeys: {}, elByTarget: Object.create(null), filledEls: {},
       attempts: {}, remounts: {},
       processed: 0, total: 0, currentLabel: "", wake: null, observer: null
     };
@@ -1427,8 +1430,7 @@
     revealAll();
     var scanned = scanFieldEls();
     scanned.forEach(function (item) {
-      sess.knownKeys[item.key] = true;
-      sess.elByKey[item.key] = item.el;
+      sess.elByTarget[item.target] = item.el;
       sess.queue.push(item);
     });
     sess.total = sess.queue.length;
@@ -1596,9 +1598,9 @@
       scanFieldEls().forEach(function (item) {
         if (sessMore.filledKeys[item.key]) return;
         if (!isChoiceEl(item.el) && (sessMore.attempts[item.key] || 0) >= 2) return;
-        var isNew = !sessMore.knownKeys[item.key];
+        var isNew = !sessMore.elByTarget[item.target];
         if (isNew || sessMore.retryKeys[item.key] || (wantKeys && wantKeys[item.key])) {
-          sessMore.knownKeys[item.key] = true;
+          sessMore.elByTarget[item.target] = item.el;
           enqueueEl(sessMore, item);
           enqueued++;
         }

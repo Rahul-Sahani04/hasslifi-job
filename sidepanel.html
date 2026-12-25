@@ -11,12 +11,11 @@
   </head>
   <body>
     <a class="skip-link" href="#main">Skip to panel content</a>
-    <header>
+    <header id="appHeader">
       <div class="header-top">
-        <h1><span translate="no">Hasslifi Job</span></h1>
-        <span class="mode-tag" translate="no">BYOK</span>
+        <h1><span class="brand-mark" aria-hidden="true">H</span><span translate="no">Hasslifi Job</span></h1>
+        <button id="trackerShortcut" class="btn-link" type="button">Open Tracker</button>
       </div>
-      <p>Job applications without the hassle. Uses your own <span translate="no">Groq</span> or <span translate="no">NVIDIA NIM</span> key: no account or paywall. Free provider tiers are rate-limited.</p>
     </header>
 
     <main id="main" tabindex="-1">
@@ -32,42 +31,54 @@
         </div>
       </div>
 
-      <p id="activeJobBar" class="active-job-bar" aria-live="polite"></p>
+      <aside id="activeJobBar" class="active-job-bar" aria-label="Current application" hidden>
+        <button type="button" id="activeJobLink" class="job-link" title="Edit job">
+          <span id="activeJobTitle"></span>
+          <span id="activeJobMeta"></span>
+        </button>
+        <span id="activeJobStatus"></span>
+      </aside>
       <p id="statusMsg" class="msg" role="status" aria-live="polite"></p>
 
       <section role="tabpanel" id="panel-provider" class="panel" aria-labelledby="tab-provider" tabindex="0">
-        <h2>AI provider</h2>
-        <label for="providerSelect">Provider
-          <select id="providerSelect" name="provider">
-            <option value="groq">Groq</option>
-            <option value="nvidia">NVIDIA NIM</option>
-            <option value="custom">Custom (OpenAI-compatible)</option>
-          </select>
-        </label>
-        <label for="apiKeyInput">API key
-          <span class="input-with-action">
-            <input id="apiKeyInput" name="apiKey" type="password" autocomplete="new-password" spellcheck="false" autocapitalize="off" placeholder="Paste your own key (stored only in this browser)" />
+        <h2>Connect your AI provider</h2>
+        <p class="hint">Your key stays in this browser. Hasslifi sends AI requests directly to the provider you choose.</p>
+        <div class="sheet">
+          <label for="providerSelect">Provider
+            <select id="providerSelect" name="provider">
+              <option value="groq">Groq</option>
+              <option value="nvidia">NVIDIA NIM</option>
+              <option value="custom">Custom (OpenAI-compatible)</option>
+            </select>
+          </label>
+          <label for="apiKeyInput" class="key-label">API key</label>
+          <div class="input-with-action">
+            <input id="apiKeyInput" name="apiKey" type="password" autocomplete="new-password" spellcheck="false" autocapitalize="off" placeholder="Paste your API key" />
             <button id="toggleApiKeyBtn" class="btn-secondary btn-compact" type="button" aria-label="Show API key" aria-pressed="false">Show</button>
-          </span>
-        </label>
-        <label for="modelInput">Model
-          <input id="modelInput" name="model" list="modelList" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="provider default if blank" />
-          <datalist id="modelList"></datalist>
-        </label>
-        <label id="customBaseRow" for="customBaseInput" hidden>Base URL
-          <input id="customBaseInput" name="customBaseUrl" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://api.example.com/v1" />
-        </label>
-        <button id="testBtn" class="btn-primary" type="button">Test connection</button>
+          </div>
+          <label for="modelInput">Model
+            <input id="modelInput" name="model" list="modelList" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="provider default if blank" />
+            <datalist id="modelList"></datalist>
+          </label>
+          <label id="customBaseRow" for="customBaseInput" hidden>Base URL
+            <input id="customBaseInput" name="customBaseUrl" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://api.example.com/v1" />
+          </label>
+          <button id="testBtn" class="btn-primary" type="button">Test connection</button>
+        </div>
+        <div class="setup-links">
+          <button type="button" class="setup-link" id="profileShortcut">Add your resume</button>
+          <button type="button" class="setup-link" id="findShortcut">Browse jobs without a key</button>
+        </div>
       </section>
 
       <section role="tabpanel" id="panel-find" class="panel" aria-labelledby="tab-find" tabindex="0" hidden>
-        <h2>Find latest jobs</h2>
-        <p class="hint">AI suggestions use only your resume <strong>text</strong> from the Profile tab (paste it, or upload a <code>.txt</code> or <code>.md</code> file there) plus your profile, sent only to your chosen provider. Roles and keywords are grounded in that text; no skills are invented.</p>
+        <h2>Find jobs</h2>
+        <p class="hint">Ask your provider for search terms based on your resume and profile, or enter your own.</p>
         <button id="roleSearchBtn" class="btn-secondary" type="button">Suggest roles &amp; keywords</button>
         <div id="roleSearchResults" hidden>
-          <h3 class="find-suggest-heading">Suggested roles (click to select one or more)</h3>
+          <h3 class="find-suggest-heading">Suggested roles</h3>
           <ul id="roleSuggestions" class="suggestions"></ul>
-          <h3 class="find-suggest-heading">Keywords (click to add or remove)</h3>
+          <h3 class="find-suggest-heading">Keywords</h3>
           <div id="keywordSuggestions" class="chips"></div>
           <p class="hint" id="roleSearchNote"></p>
         </div>
@@ -75,7 +86,7 @@
           <input id="searchKeywordsInput" name="searchKeywords" autocomplete="off" spellcheck="false" placeholder="e.g. &quot;Full stack developer&quot;" />
         </label>
         <label for="searchLocationInput">Location (optional)
-          <input id="searchLocationInput" name="searchLocation" autocomplete="off" placeholder="e.g. Bengaluru, India (blank searches everywhere)" />
+          <input id="searchLocationInput" name="searchLocation" autocomplete="off" placeholder="Any location" />
         </label>
         <label for="searchRecencySelect">Posted within
           <select id="searchRecencySelect" name="searchRecency">
@@ -86,35 +97,39 @@
             <option value="month">Past month</option>
           </select>
         </label>
-        <fieldset class="sites">
-          <legend>Experience level (optional; pick several)</legend>
-          <div class="checks">
-            <label class="check"><input type="checkbox" id="searchLevelInternship" name="searchLevels" value="internship" /> Internship</label>
-            <label class="check"><input type="checkbox" id="searchLevelEntry" name="searchLevels" value="entry" /> Entry level</label>
-            <label class="check"><input type="checkbox" id="searchLevelFresher" name="searchLevels" value="fresher" /> Fresher</label>
-          </div>
-          <p class="hint">No tick = any level. Ticked levels match any of their wordings (Fresher also matches “freshers”, “no experience”, …), so ticking several widens the match instead of narrowing it. Postings that never mention a level are dropped on live-board results while a level is ticked.</p>
-        </fieldset>
-        <fieldset class="sites">
-          <legend>Where to search</legend>
-          <div class="checks">
-            <label class="check"><input type="checkbox" id="searchSiteIndeed" name="searchSites" value="indeed" checked /> Indeed</label>
-            <label class="check"><input type="checkbox" id="searchSiteLinkedin" name="searchSites" value="linkedin" checked /> LinkedIn</label>
-            <label class="check"><input type="checkbox" id="searchSiteLever" name="searchSites" value="lever" checked /> Lever (Google)</label>
-            <label class="check"><input type="checkbox" id="searchSiteGreenhouse" name="searchSites" value="greenhouse" checked /> Greenhouse (Google)</label>
-            <label class="check"><input type="checkbox" id="searchSiteGlassdoor" name="searchSites" value="glassdoor" /> Glassdoor</label>
-            <label class="check"><input type="checkbox" id="searchSiteWellfound" name="searchSites" value="wellfound" /> Wellfound</label>
-            <label class="check"><input type="checkbox" id="searchSiteAshby" name="searchSites" value="ashby" /> Ashby (Google)</label>
-          </div>
-        </fieldset>
-        <button id="searchJobsBtn" class="btn-primary" type="button">Search jobs</button>
-        <button id="copyQueryBtn" class="btn-secondary" type="button">Copy Google query</button>
-        <p class="hint">Opens each site’s own latest results in a new tab; nothing is scraped. Open a posting, then capture it in the Job tab.</p>
+        <details class="details-box">
+          <summary id="searchFiltersLabel">Search filters</summary>
+          <fieldset class="sites">
+            <legend>Experience level</legend>
+            <div class="checks">
+              <label class="check"><input type="checkbox" id="searchLevelInternship" name="searchLevels" value="internship" /> Internship</label>
+              <label class="check"><input type="checkbox" id="searchLevelEntry" name="searchLevels" value="entry" /> Entry level</label>
+              <label class="check"><input type="checkbox" id="searchLevelFresher" name="searchLevels" value="fresher" /> Fresher</label>
+            </div>
+            <p class="hint">Leave all unchecked for any level.</p>
+          </fieldset>
+          <fieldset class="sites">
+            <legend>Where to search</legend>
+            <div class="checks">
+              <label class="check"><input type="checkbox" id="searchSiteIndeed" name="searchSites" value="indeed" checked /> Indeed</label>
+              <label class="check"><input type="checkbox" id="searchSiteLinkedin" name="searchSites" value="linkedin" checked /> LinkedIn</label>
+              <label class="check"><input type="checkbox" id="searchSiteLever" name="searchSites" value="lever" checked /> Lever (Google)</label>
+              <label class="check"><input type="checkbox" id="searchSiteGreenhouse" name="searchSites" value="greenhouse" checked /> Greenhouse (Google)</label>
+              <label class="check"><input type="checkbox" id="searchSiteGlassdoor" name="searchSites" value="glassdoor" /> Glassdoor</label>
+              <label class="check"><input type="checkbox" id="searchSiteWellfound" name="searchSites" value="wellfound" /> Wellfound</label>
+              <label class="check"><input type="checkbox" id="searchSiteAshby" name="searchSites" value="ashby" /> Ashby (Google)</label>
+            </div>
+          </fieldset>
+        </details>
+        <div class="actions">
+          <button id="searchJobsBtn" class="btn-primary" type="button">Search jobs</button>
+          <button id="copyQueryBtn" class="btn-secondary" type="button">Copy query</button>
+        </div>
         <ul id="searchResults" class="results" aria-label="Job search results"></ul>
 
-        <h3 class="find-suggest-heading">Company boards: live listings</h3>
-        <p class="hint">Fetches real openings from companies’ public Greenhouse, Lever, or Ashby boards (their official public APIs: no scraping, no API key). Enter board names below; the Role/keywords, Location, and Experience level fields above filter the results. The recency filter does not apply here.</p>
-        <label for="boardTokensInput">Company boards (names or board URLs, comma-separated)
+        <h3 class="section-heading">Live company boards</h3>
+        <p class="hint">Filter public openings by role, location and experience. Date filters apply to search links only.</p>
+        <label for="boardTokensInput">Company names or board URLs
           <textarea id="boardTokensInput" name="boardTokens" rows="3" placeholder="e.g. stripe, figma, notion&#10;or paste https://boards.greenhouse.io/stripe"></textarea>
         </label>
         <label for="boardTypeSelect">Board type
@@ -129,77 +144,109 @@
           <button id="fetchBoardsBtn" class="btn-primary" type="button">Fetch live listings</button>
         </div>
         <p class="hint" id="boardErrors" aria-live="polite"></p>
+        <div id="boardFilters" hidden>
+          <div class="checks">
+            <label class="check"><input type="checkbox" id="boardRemote" /> Remote only</label>
+            <label class="check"><input type="checkbox" id="boardNew" /> Hide tracked jobs</label>
+          </div>
+          <p class="hint" id="boardCount" role="status"></p>
+        </div>
         <ul id="boardResults" class="results" aria-label="Live board listings"></ul>
       </section>
 
       <section role="tabpanel" id="panel-job" class="panel" aria-labelledby="tab-job" tabindex="0" hidden>
-        <h2>Job on this tab</h2>
-        <button id="refreshJobBtn" class="btn-primary" type="button">Capture job from this tab</button>
-        <label for="jobTitleInput">Title <input id="jobTitleInput" name="jobTitle" autocomplete="off" /></label>
-        <label for="jobCompanyInput">Company <input id="jobCompanyInput" name="jobCompany" autocomplete="off" /></label>
-        <label for="jobLocationInput">Location <input id="jobLocationInput" name="jobLocation" autocomplete="off" /></label>
-        <label for="jobUrlInput">URL <input id="jobUrlInput" name="jobUrl" type="url" inputmode="url" spellcheck="false" autocomplete="off" /></label>
+        <div class="section-top">
+          <h2>Job details</h2>
+          <button id="refreshJobBtn" class="btn-link" type="button">Capture from tab</button>
+        </div>
         <div class="grid">
-          <label for="jobSalaryInput">Salary (from posting, if listed) <input id="jobSalaryInput" name="jobSalary" autocomplete="off" placeholder="e.g. USD 80000–120000/year" /></label>
-          <label for="jobPostedInput">Date posted <input id="jobPostedInput" name="jobPosted" autocomplete="off" placeholder="from posting JSON-LD" /></label>
-          <label for="jobTypeInput">Employment type <input id="jobTypeInput" name="jobType" autocomplete="off" placeholder="Full-time" /></label>
-          <label for="jobWorkTypeInput">Work type <input id="jobWorkTypeInput" name="jobWorkType" autocomplete="off" placeholder="Remote / Hybrid / On-site" /></label>
+          <label for="jobTitleInput">Title <input id="jobTitleInput" name="jobTitle" autocomplete="off" /></label>
+          <label for="jobCompanyInput">Company <input id="jobCompanyInput" name="jobCompany" autocomplete="off" /></label>
         </div>
-        <div class="actions">
-          <button id="saveJobBtn" class="btn-primary" type="button">Save job to Tracker</button>
-        </div>
-        <p class="hint" id="saveJobHint">Saving keeps this posting, its application status, match score, and everything you generate for it in the Tracker tab, stored only in this browser.</p>
-        <label for="jobDescArea">Description
-          <textarea id="jobDescArea" name="jobDescription" rows="9" placeholder="Open a job posting, then press Capture. If Chrome blocks reading the page, paste the posting text here."></textarea>
+        <label for="jobDescArea">Job description
+          <textarea id="jobDescArea" name="jobDescription" rows="7" placeholder="Capture a posting from this tab or paste the description here."></textarea>
         </label>
+        <details class="details-box">
+          <summary>Location, pay &amp; posting details</summary>
+          <label for="jobLocationInput">Location <input id="jobLocationInput" name="jobLocation" autocomplete="off" /></label>
+          <label for="jobUrlInput">URL <input id="jobUrlInput" name="jobUrl" type="url" inputmode="url" spellcheck="false" autocomplete="off" /></label>
+          <div class="grid">
+            <label for="jobSalaryInput">Salary (from posting, if listed) <input id="jobSalaryInput" name="jobSalary" autocomplete="off" placeholder="e.g. USD 80000–120000/year" /></label>
+            <label for="jobPostedInput">Date posted <input id="jobPostedInput" name="jobPosted" autocomplete="off" placeholder="from posting JSON-LD" /></label>
+            <label for="jobTypeInput">Employment type <input id="jobTypeInput" name="jobType" autocomplete="off" placeholder="Full-time" /></label>
+            <label for="jobWorkTypeInput">Work type <input id="jobWorkTypeInput" name="jobWorkType" autocomplete="off" placeholder="Remote / Hybrid / On-site" /></label>
+          </div>
+        </details>
+        <div class="actions">
+          <button id="prepareApplicationBtn" class="btn-primary" type="button">Prepare application</button>
+          <button id="saveJobBtn" class="btn-secondary" type="button">Save to Tracker</button>
+        </div>
       </section>
 
       <section role="tabpanel" id="panel-tracker" class="panel" aria-labelledby="tab-tracker" tabindex="0" hidden>
-        <h2>Saved jobs</h2>
-        <div class="actions">
-          <button id="exportJobsBtn" class="btn-secondary" type="button">Export jobs CSV</button>
+        <div class="section-top">
+          <h2>Applications</h2>
+          <button id="exportJobsBtn" class="btn-link" type="button">Export CSV</button>
         </div>
-        <label for="trackerSearch">Search by role or company
-          <input id="trackerSearch" type="search" autocomplete="off" />
-        </label>
-        <label for="trackerStatus">Application status
-          <select id="trackerStatus"><option value="">All statuses</option></select>
-        </label>
+        <div id="trackerOverview" class="overview" role="group" aria-label="Filter applications">
+          <button type="button" data-filter="" aria-pressed="true"><strong id="totalJobs">0</strong>All jobs</button>
+          <button type="button" data-filter="saved" aria-pressed="false"><strong id="savedCount">0</strong>Saved</button>
+          <button type="button" data-filter="applied" aria-pressed="false"><strong id="appliedCount">0</strong>Applied</button>
+          <button type="button" data-filter="due" aria-pressed="false"><strong id="dueCount">0</strong>Due</button>
+        </div>
+        <label for="trackerSearch" class="visually-hidden">Search jobs and notes</label>
+        <input id="trackerSearch" type="search" placeholder="Search title, company, location or notes" autocomplete="off" />
+        <div class="grid tracker-filters">
+          <label for="trackerStatus">Status
+            <select id="trackerStatus"><option value="">All statuses</option><option value="due">Follow-up due</option></select>
+          </label>
+          <label for="trackerSort">Sort by
+            <select id="trackerSort">
+              <option value="recent">Last updated</option>
+              <option value="score">Best match</option>
+              <option value="followUp">Next follow-up</option>
+              <option value="company">Company</option>
+            </select>
+          </label>
+        </div>
         <p id="trackerCount" class="hint" role="status"></p>
         <div id="trackerList"></div>
         <p id="trackerNoMatches" class="hint" hidden>No jobs match these filters.</p>
-        <p class="hint" id="trackerEmpty">No saved jobs yet. Capture a posting in the Job tab, then press “Save job to Tracker”.</p>
+        <p class="hint" id="trackerEmpty">Capture a posting in Job and save it here to track your application.</p>
       </section>
 
       <section role="tabpanel" id="panel-profile" class="panel" aria-labelledby="tab-profile" tabindex="0" hidden>
         <h2>Your profile</h2>
-        <div class="grid">
-          <label for="p_fullName">Full name <input id="p_fullName" name="fullName" autocomplete="name" /></label>
-          <label for="p_firstName">Given name <input id="p_firstName" autocomplete="given-name" /></label>
-          <label for="p_middleName">Middle name <input id="p_middleName" autocomplete="additional-name" /></label>
-          <label for="p_lastName">Family name <input id="p_lastName" autocomplete="family-name" /></label>
-          <label for="p_email">Email <input id="p_email" name="email" type="email" autocomplete="email" spellcheck="false" /></label>
-          <label for="p_phone">Phone <input id="p_phone" name="phone" type="tel" inputmode="tel" autocomplete="tel" /></label>
-          <label for="p_location">Location (city, country) <input id="p_location" name="location" autocomplete="address-level2" /></label>
-          <label for="p_country">Country <input id="p_country" name="country" autocomplete="country-name" /></label>
-          <label for="p_currentCompany">Current company <input id="p_currentCompany" name="currentCompany" autocomplete="organization" /></label>
-          <label for="p_linkedin">LinkedIn URL <input id="p_linkedin" name="linkedin" type="url" inputmode="url" spellcheck="false" /></label>
-          <label for="p_github">GitHub URL <input id="p_github" name="github" type="url" inputmode="url" spellcheck="false" /></label>
-          <label for="p_portfolio">Portfolio URL <input id="p_portfolio" name="portfolio" type="url" inputmode="url" spellcheck="false" /></label>
-          <label for="p_yearsExperience">Years of experience <input id="p_yearsExperience" name="yearsExperience" inputmode="numeric" autocomplete="off" /></label>
-          <label for="p_expectedSalary">Expected salary <input id="p_expectedSalary" name="expectedSalary" autocomplete="off" /></label>
-          <label for="p_noticePeriod">Notice period / start <input id="p_noticePeriod" name="noticePeriod" autocomplete="off" /></label>
-          <label for="p_workAuthorization">Work authorization <input id="p_workAuthorization" name="workAuthorization" autocomplete="off" placeholder="e.g. Authorized to work in IN, no sponsorship" /></label>
-          <label for="p_sponsorship">Needs visa sponsorship? <input id="p_sponsorship" name="sponsorship" autocomplete="off" placeholder="e.g. No" /></label>
-        </div>
         <label for="resumeArea">Resume text
-          <textarea id="resumeArea" name="resumeText" rows="10" placeholder="Paste your resume here, or upload a .txt / .md file below."></textarea>
+          <textarea id="resumeArea" name="resumeText" rows="7" placeholder="Paste your resume or choose a file below."></textarea>
         </label>
-        <label class="file" for="resumeFile">Upload .txt / .md resume
-          <input id="resumeFile" name="resumeFile" type="file" accept=".txt,.md,text/plain" />
+        <label class="file" for="resumeFile">Import Word, text or Markdown
+          <input id="resumeFile" name="resumeFile" type="file" accept=".txt,.md,.docx,text/plain,text/markdown,application/vnd.openxmlformats-officedocument.wordprocessingml.document" />
         </label>
-        <button id="extractProfileBtn" class="btn-secondary" type="button">Extract profile from resume</button>
-        <p class="hint">Asks your provider to pull name, contact links, location, and similar fields out of the resume text above and fill the profile fields. Review everything after; fields not stated in your resume are left unchanged.</p>
+        <button id="extractProfileBtn" class="btn-primary" type="button">Extract profile from resume</button>
+        <p class="hint">Import happens locally. Extract profile sends the text to your provider. Review the details below.</p>
+        <details id="profileDetails" class="details-box" open>
+          <summary>Contact &amp; application details</summary>
+          <div class="grid">
+            <label for="p_fullName">Full name <input id="p_fullName" name="fullName" autocomplete="name" /></label>
+            <label for="p_firstName">Given name <input id="p_firstName" autocomplete="given-name" /></label>
+            <label for="p_middleName">Middle name <input id="p_middleName" autocomplete="additional-name" /></label>
+            <label for="p_lastName">Family name <input id="p_lastName" autocomplete="family-name" /></label>
+            <label for="p_email">Email <input id="p_email" name="email" type="email" autocomplete="email" spellcheck="false" /></label>
+            <label for="p_phone">Phone <input id="p_phone" name="phone" type="tel" inputmode="tel" autocomplete="tel" /></label>
+            <label for="p_location">Location (city, country) <input id="p_location" name="location" autocomplete="address-level2" /></label>
+            <label for="p_country">Country <input id="p_country" name="country" autocomplete="country-name" /></label>
+            <label for="p_currentCompany">Current company <input id="p_currentCompany" name="currentCompany" autocomplete="organization" /></label>
+            <label for="p_linkedin">LinkedIn URL <input id="p_linkedin" name="linkedin" type="url" inputmode="url" spellcheck="false" /></label>
+            <label for="p_github">GitHub URL <input id="p_github" name="github" type="url" inputmode="url" spellcheck="false" /></label>
+            <label for="p_portfolio">Portfolio URL <input id="p_portfolio" name="portfolio" type="url" inputmode="url" spellcheck="false" /></label>
+            <label for="p_yearsExperience">Years of experience <input id="p_yearsExperience" name="yearsExperience" inputmode="numeric" autocomplete="off" /></label>
+            <label for="p_expectedSalary">Expected salary <input id="p_expectedSalary" name="expectedSalary" autocomplete="off" /></label>
+            <label for="p_noticePeriod">Notice period / start <input id="p_noticePeriod" name="noticePeriod" autocomplete="off" /></label>
+            <label for="p_workAuthorization">Work authorization <input id="p_workAuthorization" name="workAuthorization" autocomplete="off" placeholder="e.g. Authorized to work in IN, no sponsorship" /></label>
+            <label for="p_sponsorship">Needs visa sponsorship? <input id="p_sponsorship" name="sponsorship" autocomplete="off" placeholder="e.g. No" /></label>
+          </div>
+        </details>
         <details id="savedAnswersDetails" class="details-box">
           <summary>Saved screening answers <span id="savedAnswersCount" class="badge">0</span></summary>
           <p class="hint">Answers learned from previous forms and reused by Fill. Edit or delete any entry below.</p>
@@ -219,32 +266,41 @@
       </section>
 
       <section role="tabpanel" id="panel-generate" class="panel" aria-labelledby="tab-generate" tabindex="0" hidden>
-        <h2>Generate</h2>
-        <div class="actions">
+        <h2>Application materials</h2>
+        <div class="actions generation-actions">
           <button id="analyzeBtn" class="btn-secondary" type="button">Analyze match</button>
-          <button id="tailorBtn" class="btn-secondary" type="button">Tailor resume</button>
+          <button id="tailorBtn" class="btn-primary" type="button">Tailor resume</button>
           <button id="coverBtn" class="btn-secondary" type="button">Cover letter</button>
           <button id="answersBtn" class="btn-secondary" type="button">Answer page questions</button>
         </div>
-        <p class="hint">Answers are generated from the visible form fields on the current tab, saved locally, and reused by Fill.</p>
+        <p class="hint">Page questions use the active form. Review flagged answers in Fill.</p>
         <div class="actions">
           <button id="keywordBtn" class="btn-secondary" type="button">Check ATS keywords</button>
         </div>
         <div id="keywordResults" aria-live="polite"></div>
+        <p id="resumeReviewHint" class="hint callout" hidden></p>
+        <details id="resumeReference" class="details-box" hidden>
+          <summary>Compare with profile resume</summary>
+          <textarea id="resumeReferenceText" rows="8" aria-label="Current profile resume" readonly></textarea>
+        </details>
         <label for="outputArea">Output
-          <textarea id="outputArea" class="output" name="output" rows="12" placeholder="Generated text appears here. Edit it before copying or downloading."></textarea>
+          <textarea id="outputArea" class="output" name="output" rows="12" aria-describedby="resumeReviewHint" placeholder="Generated text appears here. Edit it before copying or downloading."></textarea>
         </label>
         <div class="actions">
           <button id="copyBtn" class="btn-secondary" type="button">Copy output</button>
           <button id="downloadBtn" class="btn-secondary" type="button">Download .txt</button>
+          <button id="previewBtn" class="btn-secondary" type="button" hidden>Print / Save PDF</button>
+          <button id="saveResumeEditsBtn" class="btn-secondary" type="button" hidden>Save edits to Tracker</button>
+          <button id="continueToFillBtn" class="btn-primary" type="button" hidden>Continue to Fill</button>
         </div>
       </section>
 
       <section role="tabpanel" id="panel-autofill" class="panel" aria-labelledby="tab-autofill" tabindex="0" hidden>
-        <h2>Autofill this page</h2>
-        <p class="hint callout">Fills from your profile, saved answers, and AI for remaining fields. Anything still unanswered appears under “Needs your answer” below. Never fills passwords, tax/ID numbers, bank/card, or file uploads, and never submits. Auto-advance is off unless ticked below.</p>
+        <h2>Fill an application</h2>
+        <p class="hint">Uses your profile and saved answers. With a key, your provider can suggest missing answers.</p>
         <button id="fillBtn" class="btn-primary" type="button">Fill this page</button>
-        <label class="check"><input type="checkbox" id="autoAdvanceInput" name="autoAdvance" /> Auto-advance to the next step after filling (never presses the final Submit/Apply)</label>
+        <label class="check"><input type="checkbox" id="autoAdvanceInput" name="autoAdvance" /> Continue to the next step automatically</label>
+        <p class="hint">Fill skips private IDs, passwords, payment details and uploads. Attach files and submit yourself.</p>
         <div id="fillSummary" class="msg" aria-live="polite"></div>
         <section id="unansweredBox" aria-labelledby="unansweredHeading" hidden>
           <h3 id="unansweredHeading">Needs your answer</h3>
@@ -256,8 +312,22 @@
             <button id="rememberPageBtn" class="btn-secondary" type="button">Remember page fills</button>
           </div>
         </section>
+        <div id="applicationRecord" class="sheet" hidden>
+          <h3 id="recordTitle" tabindex="-1"></h3>
+          <p class="hint" id="recordHint"></p>
+          <button type="button" class="btn-secondary" id="markAppliedBtn">Mark as applied</button>
+        </div>
       </section>
     </main>
+
+    <section id="printView" hidden aria-label="Document preview">
+      <div class="actions">
+        <button type="button" class="btn-secondary" id="closePreviewBtn">Back to editor</button>
+        <button type="button" class="btn-primary" id="printBtn">Print / Save PDF</button>
+      </div>
+      <p class="hint">Check this layout, then choose Save as PDF in the print dialog.</p>
+      <article id="printPaper"></article>
+    </section>
 
     <dialog id="restoreBackupDialog" aria-labelledby="restoreBackupTitle">
       <form method="dialog">
