@@ -267,32 +267,66 @@
 
       <section role="tabpanel" id="panel-generate" class="panel" aria-labelledby="tab-generate" tabindex="0" hidden>
         <h2>Application materials</h2>
-        <div class="actions generation-actions">
-          <button id="analyzeBtn" class="btn-secondary" type="button">Analyze match</button>
-          <button id="tailorBtn" class="btn-primary" type="button">Tailor resume</button>
-          <button id="coverBtn" class="btn-secondary" type="button">Cover letter</button>
-          <button id="answersBtn" class="btn-secondary" type="button">Answer page questions</button>
+        <div id="generationSetup" class="callout" hidden>
+          <p id="generationSetupHint" class="hint"></p>
+          <div class="actions">
+            <button id="generationJobBtn" class="btn-link" type="button">Add job description</button>
+            <button id="generationResumeBtn" class="btn-link" type="button">Add resume</button>
+            <button id="generationProviderBtn" class="btn-link" type="button">Set up provider</button>
+          </div>
         </div>
-        <p class="hint">Page questions use the active form. Review flagged answers in Fill.</p>
-        <div class="actions">
-          <button id="keywordBtn" class="btn-secondary" type="button">Check ATS keywords</button>
+        <div class="generation-actions" role="group" aria-label="Create materials" aria-describedby="generationSetupHint">
+          <button id="tailorBtn" class="btn-primary generation-action" type="button" disabled aria-describedby="tailorHint">
+            <span>Tailor resume</span><small id="tailorHint">Job-specific resume in LaTeX</small>
+          </button>
+          <button id="coverBtn" class="btn-secondary generation-action" type="button" disabled aria-describedby="coverHint">
+            <span>Write cover letter</span><small id="coverHint">Targeted, editable letter</small>
+          </button>
+          <button id="analyzeBtn" class="btn-secondary generation-action" type="button" disabled aria-describedby="analyzeHint">
+            <span>Analyze match</span><small id="analyzeHint">Strengths and gaps</small>
+          </button>
+          <button id="keywordBtn" class="btn-secondary generation-action" type="button" disabled aria-describedby="keywordHint">
+            <span>Check ATS keywords</span><small id="keywordHint">Local keyword comparison</small>
+          </button>
         </div>
-        <div id="keywordResults" aria-live="polite"></div>
-        <p id="resumeReviewHint" class="hint callout" hidden></p>
-        <details id="resumeReference" class="details-box" hidden>
-          <summary>Compare with profile resume</summary>
-          <textarea id="resumeReferenceText" rows="8" aria-label="Current profile resume" readonly></textarea>
+        <details class="details-box" id="generationHistory" hidden>
+          <summary>Saved materials for this job</summary>
+          <label for="generationVersion">Version</label>
+          <div class="generation-version-row">
+            <select id="generationVersion"></select>
+            <button id="openGenerationVersion" class="btn-secondary btn-compact" type="button">Open version</button>
+          </div>
         </details>
-        <label for="outputArea">Output
-          <textarea id="outputArea" class="output" name="output" rows="12" aria-describedby="resumeReviewHint" placeholder="Generated text appears here. Edit it before copying or downloading."></textarea>
-        </label>
-        <div class="actions">
-          <button id="copyBtn" class="btn-secondary" type="button">Copy output</button>
-          <button id="downloadBtn" class="btn-secondary" type="button">Download .txt</button>
-          <button id="previewBtn" class="btn-secondary" type="button" hidden>Print / Save PDF</button>
-          <button id="saveResumeEditsBtn" class="btn-secondary" type="button" hidden>Save edits to Tracker</button>
-          <button id="continueToFillBtn" class="btn-primary" type="button" hidden>Continue to Fill</button>
-        </div>
+        <section id="generationEditor" class="generation-editor" aria-labelledby="outputHeading" hidden>
+          <div class="section-top">
+            <h3 id="outputHeading">Output</h3>
+            <span id="outputVersionLabel" class="generation-version-label" hidden></span>
+            <button id="cancelGenerationBtn" class="btn-secondary btn-compact" type="button" hidden>Cancel generation</button>
+          </div>
+          <p id="generationProgress" class="hint" role="status" hidden></p>
+          <p id="resumeReviewHint" class="hint" hidden></p>
+          <textarea id="outputArea" class="output" name="output" rows="12" aria-labelledby="outputHeading" aria-describedby="resumeReviewHint" spellcheck="false"></textarea>
+          <div id="generationEdits" class="actions generation-edits" hidden>
+            <button id="saveResumeEditsBtn" class="btn-primary btn-compact" type="button" hidden>Save version</button>
+            <button id="revertOutputBtn" class="btn-link btn-compact" type="button" hidden>Revert edits</button>
+          </div>
+          <details id="resumeReference" class="details-box" hidden>
+            <summary>Compare with profile resume</summary>
+            <textarea id="resumeReferenceText" rows="8" aria-label="Current profile resume" readonly></textarea>
+          </details>
+          <div class="actions generation-export">
+            <button id="copyBtn" class="btn-secondary" type="button" disabled>Copy</button>
+            <button id="downloadBtn" class="btn-secondary" type="button" disabled>Download .txt</button>
+            <button id="previewBtn" class="btn-secondary" type="button" hidden>Preview for PDF</button>
+          </div>
+          <button id="continueToFillBtn" class="btn-secondary" type="button" hidden>Continue to Fill</button>
+        </section>
+        <section id="keywordResults" class="keyword-report" aria-label="ATS keyword coverage"></section>
+        <details class="details-box">
+          <summary>Application form questions</summary>
+          <p class="hint">Use the active form and review flagged answers in Fill.</p>
+          <button id="answersBtn" class="btn-secondary" type="button" disabled>Answer page questions</button>
+        </details>
       </section>
 
       <section role="tabpanel" id="panel-autofill" class="panel" aria-labelledby="tab-autofill" tabindex="0" hidden>
@@ -323,6 +357,7 @@
     <section id="printView" hidden aria-label="Document preview">
       <div class="actions">
         <button type="button" class="btn-secondary" id="closePreviewBtn">Back to editor</button>
+        <button type="button" class="btn-secondary" id="downloadPlainResumeBtn" hidden>Download plain text</button>
         <button type="button" class="btn-primary" id="printBtn">Print / Save PDF</button>
       </div>
       <p class="hint">Check this layout, then choose Save as PDF in the print dialog.</p>

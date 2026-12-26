@@ -104,10 +104,14 @@ The side panel has seven tabs, in workflow order:
 ### Generate
 
 - **Prepare application** — open Generate from the Job tab to tailor a resume
-  or resume a draft. Expand **Compare with profile resume** to check the
-  proposed text against your current profile. **Save edits to Tracker** keeps a
-  new version with the job. Tracker keeps the last 20 outputs per job, including
-  earlier versions. Download the edited `.tex` file for compilation.
+  or resume a draft. Generate shows what’s needed before making a provider call.
+  Expand **Compare with profile resume** to check the proposed text against
+  your current resume. **Saved materials** opens earlier versions for the current
+  job. The editor keeps your current unsaved job-material edits in this browser
+  so you can reopen the panel and continue. **Save version** keeps edits to
+  resumes, cover letters, and match analyses with the job. Tracker keeps the
+  latest 20 outputs per job. **Cancel generation** stops an in-progress request
+  and restores the previous output. Download the edited `.tex` file for compilation.
   **Save & continue to Fill** saves pending edits before opening Fill.
   With a saved draft, choose **Continue to Fill**. Start autofill from the form
   with **Fill this page**.
@@ -119,7 +123,8 @@ The side panel has seven tabs, in workflow order:
   Kubernetes) ranked by frequency in the job description, reported as present
   in or missing from your resume text, with a frequency-weighted coverage %.
   With a supported tailored resume open for this job, the check compares
-  your profile and edited draft using the text from the print preview.
+  your profile resume and draft using the text from the print preview. The
+  comparison updates as you edit the draft and shows keyword matches gained or lost.
   No provider call and no quota used. "Missing" terms are worth adding only
   where you genuinely have that experience.
 - **Tailor resume** — rewrites your resume text toward the job's keywords as
@@ -129,9 +134,10 @@ The side panel has seven tabs, in workflow order:
   dates, degrees, or metrics, require escaping LaTeX specials, and the output
   is fence-stripped so it downloads as clean `.tex` source.
 - **Cover letter** — generated from the same facts, max ~350 words.
-- **Print / Save PDF** — preview the edited resume or cover letter and choose
-  Save as PDF in the browser print dialog. The local preview formats text from
-  the Hasslifi template. For full TeX formatting or other macros, download
+- **Preview for PDF** — preview the edited resume or cover letter and choose
+  **Print / Save PDF**, then Save as PDF in the browser print dialog. The local preview formats text from
+  the Hasslifi template. **Download plain text** exports the resume text from
+  that preview. For full TeX formatting or other macros, download
   the source and compile it separately. Attach the resulting file manually.
 - **Import a resume** — Profile accepts plain text, Markdown and unencrypted
   Word `.docx` files up to 10 MB. Word import reads the main document text

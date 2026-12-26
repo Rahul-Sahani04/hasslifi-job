@@ -10,8 +10,21 @@ var PROFILE_FIELDS = [
 ];
 
 var lastAction = "output";
-var resumeOutputJob = null;
-var savedResumeText = "";
+var outputJob = null;
+var originalOutputText = "";
+var outputVersionId = "";
+var hasLocalOutputEdits = false;
+var keywordRefreshTimer = 0;
+var OUTPUT_LIMIT = 100000;
+var generationRequest = null;
+var generationBusy = false;
+var OUTPUT_LABELS = {
+  "tailored-resume": "Tailored resume",
+  "cover-letter": "Cover letter",
+  "match-analysis": "Match analysis",
+  "screening-answers": "Page questions",
+  "extracted-profile": "Extracted profile"
+};
 
 // Units from the most recent field scan, and the subset still needing the
 // user's own answer (rendered under "Needs your answer").
@@ -141,9 +154,11 @@ function trackedJob(job) {
 }
 
 function updateActiveJobBar() {
-  updateResumeReview();
+  updateGenerationEditor();
   var job = gatherJob();
   var record = trackedJob(job);
+  updateGenerationSetup();
+  updateGenerationHistory(record);
   var title = job.title || job.company || "Pasted posting";
   var meta = [job.title && job.company, job.location, job.workType].filter(Boolean).join(" · ");
   $("activeJobBar").hidden = !job.title && !job.company && !job.description.trim();
@@ -351,23 +366,18 @@ function renderTracker() {
     if (Array.isArray(job.outputs) && job.outputs.length) {
       details.appendChild(panelEl("p", "tracker-meta", "Saved outputs"));
       var outWrap = panelEl("div", "actions");
-      var resumeCount = job.outputs.filter(function (out) { return out.kind === "tailored-resume"; }).length;
-      job.outputs.slice().reverse().forEach(function (out) {
-        var label = out.kind;
-        if (out.kind === "tailored-resume") {
-          label = "Resume " + resumeCount;
-          resumeCount--;
-        }
-        var btn = panelEl("button", "btn-secondary tracker-out",
-          label + " · " + fmtDate(out.createdAt));
+      var outputs = labeledOutputs(job);
+      outputs.forEach(function (entry) {
+        var out = entry.output;
+        var btn = panelEl("button", "btn-secondary tracker-out", entry.label);
         btn.type = "button";
         btn.addEventListener("click", function () {
-          if ($("main").getAttribute("aria-busy") === "true") return;
+          if (generationBusy || !canReplaceOutput()) return;
           if (!Core.sameSavedJob(job, gatherJob())) loadSavedJob(job.id);
-          showOutput(out.kind, out.text, job);
+          showSavedOutput(out, job);
           userActivateTab("tab-generate", false);
           $("outputArea").focus();
-          setStatus("Loaded saved " + out.kind + " for “" + (job.title || "job") + "”.", "ok");
+          setStatus("Opened " + entry.label + ".", "ok");
         });
         outWrap.appendChild(btn);
       });
@@ -381,7 +391,7 @@ function renderTracker() {
     var draft = latestResume(job);
     if (draft) loadBtn.textContent = "Review resume";
     loadBtn.addEventListener("click", function () {
-      if (draft && $("main").getAttribute("aria-busy") === "true") return;
+      if (draft && generationBusy) return;
       loadSavedJob(job.id);
       if (draft) prepareApplication();
     });
@@ -461,6 +471,7 @@ function renderProviderOptions() {
     ? "Default: " + p.defaultModel + " (blank uses it)"
     : "Model name (required for custom providers)";
   $("customBaseRow").hidden = settings.provider !== "custom";
+  updateGenerationSetup();
 }
 
 var progressCallbacks = {};
@@ -487,26 +498,32 @@ function llm(messages, options) {
   if (chrome.runtime && chrome.runtime.connect) {
     return new Promise(function (resolve, reject) {
       var settled = false;
+      var signal = options.signal;
+      if (signal && signal.aborted) { reject(signal.reason); return; }
       var port = chrome.runtime.connect({ name: "llm-chat" });
+      function finish(callback, value) {
+        if (settled) return;
+        settled = true;
+        if (signal) signal.removeEventListener("abort", cancel);
+        try { port.disconnect(); } catch (e) { /* already disconnected */ }
+        callback(value);
+      }
+      function cancel() { finish(reject, signal.reason); }
+      if (signal) signal.addEventListener("abort", cancel, { once: true });
       port.onMessage.addListener(function (msg) {
-        if (!msg) return;
+        if (!msg || settled) return;
         if (msg.type === "delta" && options.onDelta) {
           try { options.onDelta(msg.delta || ""); } catch (e) { /* keep streaming */ }
         } else if (msg.type === "done") {
-          settled = true;
-          try { port.disconnect(); } catch (e) { /* ignore */ }
-          resolve(msg.text);
+          finish(resolve, msg.text);
         } else if (msg.type === "error") {
-          settled = true;
-          try { port.disconnect(); } catch (e) { /* ignore */ }
-          reject(new Error(msg.error || "Provider call failed."));
+          finish(reject, new Error(msg.error || "Provider call failed."));
         }
       });
       port.onDisconnect.addListener(function () {
         if (settled) return;
-        settled = true;
         var errMsg = chrome.runtime.lastError ? chrome.runtime.lastError.message : "Connection to background script closed.";
-        reject(new Error(errMsg));
+        finish(reject, new Error(errMsg));
       });
       port.postMessage({
         type: "LLM_CHAT",
@@ -637,13 +654,13 @@ function requireJobAndResume(needResume) {
 }
 
 function setBusy(busy) {
+  generationBusy = busy;
   var main = $("main");
-  if (main) main.setAttribute("aria-busy", busy ? "true" : "false");
+  if (main) main.setAttribute("aria-busy", String(busy && !generationRequest));
   [
-    "prepareApplicationBtn", "saveResumeEditsBtn", "continueToFillBtn", "analyzeBtn",
-    "tailorBtn", "coverBtn", "answersBtn", "fillBtn", "testBtn", "extractProfileBtn",
+    "prepareApplicationBtn", "fillBtn", "testBtn", "extractProfileBtn",
     "roleSearchBtn", "fetchBoardsBtn", "saveManualBtn", "useManualOnceBtn",
-    "rememberPageBtn", "importProfileBtn", "markAppliedBtn", "previewBtn", "resumeFile"
+    "rememberPageBtn", "importProfileBtn", "markAppliedBtn", "resumeFile"
   ].forEach(function (id) {
     var el = $(id);
     if (!el) return;
@@ -651,6 +668,8 @@ function setBusy(busy) {
     if (busy) el.setAttribute("aria-busy", "true");
     else el.removeAttribute("aria-busy");
   });
+  updateGenerationSetup();
+  updateGenerationEditor();
 }
 
 /* Tabs: one panel in view at a time. Hidden panels keep their values and
@@ -687,6 +706,7 @@ function activateTab(tabId, focusTab) {
   });
   if (target) {
     if (tabId === "tab-tracker") renderTracker();
+    if (tabId === "tab-generate") openLatestForCurrentJob();
     if (tabId === "tab-find") {
       updateFilterLabel();
       if (currentBoardJobs.length) renderBoardResults();
@@ -1293,46 +1313,269 @@ SEARCH_LEVELS.forEach(function (lv) {
   });
 });
 
+function outputLabel(kind) {
+  return Object.hasOwn(OUTPUT_LABELS, kind) ? OUTPUT_LABELS[kind] : "Saved output";
+}
+
+function labeledOutputs(record) {
+  var counts = new Map();
+  return (record ? record.outputs : []).filter(function (out) {
+    return out && typeof out.text === "string" && out.text.trim();
+  }).map(function (out) {
+    var version = (counts.get(out.kind) || 0) + 1;
+    counts.set(out.kind, version);
+    return { output: out, label: outputLabel(out.kind) + " " + version +
+      (out.createdAt ? " · " + fmtDate(out.createdAt) : "") };
+  }).reverse();
+}
+
+function updateGenerationHistory(record) {
+  var versions = labeledOutputs(record);
+  var select = $("generationVersion");
+  var previous = select.selectedOptions[0];
+  var previousId = previous && previous.dataset.outputId;
+  $("generationHistory").hidden = !versions.length;
+  $("generationHistory").querySelector("summary").textContent = "Saved materials (" + versions.length + ")";
+  select.replaceChildren();
+  var groups = new Map();
+  versions.forEach(function (entry, index) {
+    var kind = entry.output.kind;
+    if (!groups.has(kind)) {
+      var group = document.createElement("optgroup");
+      group.label = outputLabel(kind);
+      groups.set(kind, group);
+      select.appendChild(group);
+    }
+    var current = !!entry.output.id && entry.output.id === outputVersionId && outputJob && outputJob.id === record.id;
+    var option = panelEl("option", null, entry.label + (current ? " · Open" : ""));
+    option.value = index;
+    option.dataset.outputId = entry.output.id || "";
+    groups.get(kind).appendChild(option);
+    if (entry.output.id && entry.output.id === previousId) option.selected = true;
+  });
+  if (!versions.length) $("generationHistory").open = false;
+}
+
+$("openGenerationVersion").addEventListener("click", function () {
+  if (!canReplaceOutput()) return;
+  var record = trackedJob(gatherJob());
+  var entry = labeledOutputs(record)[$("generationVersion").value];
+  if (!entry) return;
+  showSavedOutput(entry.output, record);
+  $("outputArea").focus();
+  setStatus("Opened " + entry.label + ".", "ok");
+});
+
+function updateGenerationSetup() {
+  var hasJob = !!$("jobDescArea").value.trim();
+  var hasResume = !!$("resumeArea").value.trim();
+  var settings = gatherSettings();
+  var providerProblem = "";
+  var providerField = "apiKeyInput";
+  if (!settings.apiKey.trim()) providerProblem = "Add an API key to generate with " + Core.providerFor(settings).label + ".";
+  else if (settings.provider === "custom") {
+    if (!settings.model.trim()) {
+      providerProblem = "Enter the custom provider’s model name.";
+      providerField = "modelInput";
+    } else {
+      var baseUrl = URL.canParse(settings.customBaseUrl) && new URL(settings.customBaseUrl);
+      if (!baseUrl || (baseUrl.protocol !== "https:" &&
+          !(baseUrl.protocol === "http:" && ["localhost", "127.0.0.1"].includes(baseUrl.hostname)))) {
+        providerProblem = "Enter an HTTPS base URL or a local HTTP URL.";
+        providerField = "customBaseInput";
+      }
+    }
+  }
+  var missing = [];
+  if (!hasJob) missing.push("a job description");
+  if (!hasResume) missing.push("your resume");
+  $("generationSetup").hidden = !missing.length && !providerProblem;
+  $("generationSetupHint").textContent =
+    (missing.length ? "Add " + missing.join(" and ") + " to prepare materials." : "") +
+    (missing.length && providerProblem ? " " : "") + providerProblem;
+  $("generationJobBtn").hidden = hasJob;
+  $("generationResumeBtn").hidden = hasResume;
+  $("generationProviderBtn").hidden = !providerProblem;
+  $("generationProviderBtn").dataset.field = providerField;
+  ["tailorBtn", "coverBtn", "analyzeBtn"].forEach(function (id) {
+    $(id).disabled = generationBusy || !hasJob || !hasResume || !!providerProblem;
+  });
+  $("keywordBtn").disabled = !!generationRequest || !hasJob || !hasResume;
+  $("answersBtn").disabled = generationBusy || !hasJob || !!providerProblem;
+  $("openGenerationVersion").disabled = generationBusy;
+  $("generationVersion").disabled = generationBusy;
+}
+
+[
+  ["generationJobBtn", "tab-job", "jobDescArea"],
+  ["generationResumeBtn", "tab-profile", "resumeArea"],
+  ["generationProviderBtn", "tab-provider"]
+].forEach(function (target) {
+  $(target[0]).addEventListener("click", function () {
+    userActivateTab(target[1], false);
+    $(target[2] || this.dataset.field).focus();
+  });
+});
+
 function updateResumeReference() {
-  $("profileShortcut").textContent = $("resumeArea").value.trim() ? "Review your resume" : "Add your resume";
+  var resume = $("resumeArea").value;
+  $("profileShortcut").textContent = resume.trim() ? "Review your resume" : "Add your resume";
   var reference = $("resumeReference");
-  reference.hidden = !resumeOutputJob || !$("resumeArea").value.trim();
-  $("resumeReferenceText").value = reference.hidden ? "" : $("resumeArea").value;
+  reference.hidden = lastAction !== "tailored-resume" || !resume.trim() || !!generationRequest;
+  $("resumeReferenceText").value = reference.hidden ? "" : resume;
+  updateGenerationSetup();
 }
 
-function updateResumeReview() {
+function canSaveOutput() {
+  return !!outputJob && ["tailored-resume", "cover-letter", "match-analysis"].includes(lastAction);
+}
+
+function rememberOutputEdits() {
+  var text = $("outputArea").value;
+  if (canSaveOutput() && text !== originalOutputText) {
+    if (text.length > OUTPUT_LIMIT || originalOutputText.length > OUTPUT_LIMIT) return;
+    hasLocalOutputEdits = true;
+    var job = Core.cleanJobFields(outputJob);
+    if (outputJob.id) job.id = outputJob.id;
+    saveSoon({ generationEdits: { kind: lastAction, job: job, text: text, original: originalOutputText, versionId: outputVersionId } });
+  } else if (hasLocalOutputEdits) {
+    hasLocalOutputEdits = false;
+    saveSoon({ generationEdits: null });
+  }
+}
+
+function restoreOutputEdits(draft) {
+  if (!draft || !draft.job || !["tailored-resume", "cover-letter", "match-analysis"].includes(draft.kind) ||
+      typeof draft.text !== "string" || typeof draft.original !== "string" || draft.text === draft.original ||
+      draft.text.length > OUTPUT_LIMIT || draft.original.length > OUTPUT_LIMIT) return;
+  showOutput(draft.kind, draft.text, draft.job, draft.versionId);
+  originalOutputText = draft.original;
+  hasLocalOutputEdits = true;
+  updateGenerationEditor();
+}
+
+function canReplaceOutput() {
+  if ($("outputArea").value === originalOutputText) return true;
+  if ($("panel-generate").hidden) userActivateTab("tab-generate", false);
+  $("outputArea").focus();
+  setStatus(canSaveOutput()
+    ? "Save a version or revert your edits before opening another output."
+    : "Copy or download your edits, then choose Revert edits to open another output.", "error");
+  return false;
+}
+
+function updateGenerationEditor() {
+  var area = $("outputArea");
   var hint = $("resumeReviewHint");
-  var text = $("outputArea").value.trim();
-  var ready = !!resumeOutputJob && !!text;
-  var tracked = ready && findSavedJob(resumeOutputJob.id);
-  var edited = tracked && text !== savedResumeText;
-  hint.hidden = !ready;
-  $("previewBtn").hidden = !ready && !(lastAction === "cover-letter" && text);
-  $("saveResumeEditsBtn").hidden = !edited;
-  $("continueToFillBtn").hidden = !tracked || !Core.sameSavedJob(resumeOutputJob, gatherJob());
+  var text = area.value.trim();
+  var isResume = lastAction === "tailored-resume";
+  var tracked = outputJob && findSavedJob(outputJob.id);
+  var edited = area.value !== originalOutputText;
+  var ready = !generationRequest && !!text;
+  var label = !generationRequest && outputJob && ([outputJob.title, outputJob.company].filter(Boolean).join(" at ") || "Pasted posting");
+  var notes = [];
+  if (label) notes.push((Core.sameSavedJob(outputJob, gatherJob()) ? "" : "Draft for a different job: ") + label + ".");
+  if (edited && !generationRequest) notes.push("Unsaved edits.");
+  if (ready && area.value.length > OUTPUT_LIMIT) notes.push("This text exceeds the 100,000-character save limit. Copy or download it to keep a full copy.");
+  if (isResume && ready) {
+    notes.push(hasResumeDocument(text)
+      ? "Check the facts before exporting."
+      : "The LaTeX appears incomplete. Check the beginning and end before exporting.");
+  }
+  if (ready && lastAction === "cover-letter") {
+    var words = text.split(/\s+/).length;
+    notes.push(words + (words === 1 ? " word." : " words.") + (words > 350 ? " Aim for 350 words or fewer." : ""));
+  }
+  if (ready && lastAction === "match-analysis") {
+    var score = Core.parseMatchScore(text);
+    if (score !== null) notes.push("AI match estimate " + score + "/100.");
+  }
+  if (ready && /\[ADD\s*:/i.test(text)) {
+    notes.push("Review the marked placeholders before exporting.");
+  }
+  hint.textContent = notes.join(" ");
+  hint.hidden = !notes.length;
+  area.readOnly = generationBusy;
+  area.spellcheck = !generationRequest && ["cover-letter", "match-analysis"].includes(lastAction);
+  area.classList.toggle("prose-output", !generationRequest && !isResume);
+  area.setAttribute("aria-busy", String(!!generationRequest));
+  $("generationEditor").hidden = lastAction === "output" && !generationRequest;
+  $("outputHeading").textContent = generationRequest ? generationRequest.label : outputLabel(lastAction);
+  var versionLabel = $("outputVersionLabel");
+  versionLabel.hidden = !ready || !outputJob;
+  versionLabel.textContent = edited ? "Working draft" : outputVersionId ? "Saved in Tracker" : "";
+  $("generationProgress").hidden = !generationRequest;
+  $("cancelGenerationBtn").hidden = !generationRequest || !generationRequest.controller;
+  $("cancelGenerationBtn").disabled = !!(generationRequest && generationRequest.saving);
+  $("copyBtn").disabled = generationBusy || !ready;
+  $("downloadBtn").disabled = generationBusy || !ready;
+  $("downloadBtn").textContent = isResume ? "Download .tex" : "Download .txt";
+  $("copyBtn").parentElement.hidden = !ready;
+  $("previewBtn").hidden = !ready || (!isResume && lastAction !== "cover-letter");
+  $("previewBtn").disabled = generationBusy;
+  $("revertOutputBtn").hidden = !edited || !!generationRequest;
+  $("revertOutputBtn").disabled = generationBusy;
+  $("saveResumeEditsBtn").hidden = !ready || !canSaveOutput() || !edited;
+  $("saveResumeEditsBtn").disabled = generationBusy || text.length > OUTPUT_LIMIT;
+  $("generationEdits").hidden = !edited || !!generationRequest;
+  $("continueToFillBtn").hidden = !ready || !isResume || !tracked || !Core.sameSavedJob(outputJob, gatherJob());
+  $("continueToFillBtn").disabled = generationBusy || text.length > OUTPUT_LIMIT;
   $("continueToFillBtn").textContent = edited ? "Save & continue to Fill" : "Continue to Fill";
-  var label = ready && [resumeOutputJob.title, resumeOutputJob.company].filter(Boolean).join(" at ");
-  hint.textContent = ready
-    ? (label ? "Tailored resume for " + label + ". " : "Tailored resume. ") +
-      "Check the facts before printing or downloading the LaTeX."
-    : "";
 }
 
-function showOutput(kind, text, job) {
-  $("keywordResults").replaceChildren();
+function hasResumeDocument(text) {
+  return /^\s*\\documentclass\b/.test(text) && /\\begin\{document\}[\s\S]*\\end\{document\}/.test(text);
+}
+
+function showOutput(kind, text, job, versionId) {
+  var wasResume = lastAction === "tailored-resume";
   lastAction = kind;
-  resumeOutputJob = kind === "tailored-resume" && job ? job : null;
+  outputJob = job || null;
+  outputVersionId = versionId || "";
   $("outputArea").value = text;
-  savedResumeText = resumeOutputJob ? $("outputArea").value.trim() : "";
+  originalOutputText = $("outputArea").value;
   $("resumeReference").open = false;
   updateResumeReference();
-  $("downloadBtn").textContent = kind === "tailored-resume" ? "Download .tex" : "Download .txt";
-  updateResumeReview();
+  updateGenerationEditor();
+  updateGenerationHistory(trackedJob(gatherJob()));
+  if (wasResume || kind === "tailored-resume") refreshKeywordReport();
+}
+
+function showSavedOutput(output, job) {
+  showOutput(output.kind, output.text, job, output.id);
+}
+
+function openLatestForCurrentJob() {
+  if (generationBusy || $("outputArea").value !== originalOutputText) return;
+  var record = trackedJob(gatherJob());
+  if (!record || (outputJob && Core.sameSavedJob(outputJob, record))) return;
+  var latest = labeledOutputs(record)[0];
+  if (latest) showSavedOutput(latest.output, record);
 }
 
 $("outputArea").addEventListener("input", function () {
-  if (resumeOutputJob) $("keywordResults").replaceChildren();
-  updateResumeReview();
+  if (lastAction === "tailored-resume" && $("keywordResults").childElementCount) {
+    clearTimeout(keywordRefreshTimer);
+    keywordRefreshTimer = setTimeout(refreshKeywordReport, 250);
+  }
+  updateGenerationEditor();
+  rememberOutputEdits();
+});
+
+$("revertOutputBtn").addEventListener("click", function () {
+  if (!originalOutputText && outputJob) {
+    showOutput("output", "");
+    rememberOutputEdits();
+    ($("tailorBtn").disabled ? $("tab-generate") : $("tailorBtn")).focus();
+    setStatus("Cleared the unsaved output.");
+    return;
+  }
+  $("outputArea").value = originalOutputText;
+  if (lastAction === "tailored-resume") refreshKeywordReport();
+  updateGenerationEditor();
+  rememberOutputEdits();
+  $("outputArea").focus();
+  setStatus("Restored the original text.");
 });
 
 function latestResume(record) {
@@ -1345,13 +1588,13 @@ function prepareApplication() {
   var job = gatherJob();
   var saved = trackedJob(job);
   var tailored = latestResume(saved);
-  var edited = $("outputArea").value.trim();
-  if (saved && resumeOutputJob && saved.id === resumeOutputJob.id && edited && edited !== savedResumeText) {
+  if (outputJob && Core.sameSavedJob(outputJob, job) && lastAction === "tailored-resume" && $("outputArea").value.trim()) {
     userActivateTab("tab-generate", false);
     $("outputArea").focus();
     setStatus("");
     return;
   }
+  if (!canReplaceOutput()) return;
   if (!tailored && !job.description.trim()) {
     setStatus("Capture a job or paste its description to prepare the application.", "error");
     $("jobDescArea").focus();
@@ -1363,57 +1606,72 @@ function prepareApplication() {
     setStatus("Add your resume, then return to Job to prepare this application.");
     return;
   }
-  if (tailored) showOutput(tailored.kind, tailored.text, saved);
+  if (tailored) showSavedOutput(tailored, saved);
   else showOutput("output", "");
   userActivateTab("tab-generate", false);
-  $(tailored ? "outputArea" : "tailorBtn").focus();
-  setStatus(tailored ? "Loaded the latest tailored resume for this job." : "Choose Tailor resume to prepare a draft for this job.");
+  $(tailored ? "outputArea" : ($("tailorBtn").disabled ? "generationProviderBtn" : "tailorBtn")).focus();
+  setStatus(tailored ? "Loaded the latest tailored resume for this job." : "");
 }
 
 $("prepareApplicationBtn").addEventListener("click", prepareApplication);
 
-async function saveResumeEdits() {
-  var text = $("outputArea").value.trim();
-  if (!text || !resumeOutputJob) return false;
-  if (text === savedResumeText) return true;
-  if (text.length > 100000) {
-    setStatus("Shorten the resume to 100,000 characters to save it in Tracker.", "error");
-    return false;
+async function storeOutput(kind, text, job) {
+  if (text.length > OUTPUT_LIMIT) throw new Error("Tracker accepts up to 100,000 characters per output.");
+  var now = Date.now();
+  var record = job.id ? findSavedJob(job.id) : trackedJob(job);
+  var jobs = savedJobs;
+  if (!record) {
+    if (job.id) throw new Error("This job was removed from Tracker.");
+    var inserted = Core.upsertSavedJob(jobs, job, now);
+    jobs = inserted.jobs;
+    record = inserted.job;
   }
-  var revision = Core.appendSavedOutput(savedJobs, resumeOutputJob.id,
-    { kind: "tailored-resume", text: text }, Date.now());
-  if (!revision.changed) {
-    setStatus("This job is no longer in Tracker. Download your edits before switching jobs.", "error");
-    return false;
+  var appended = Core.appendSavedOutput(jobs, record.id, { kind: kind, text: text }, now);
+  if (!appended.changed) throw new Error("Add text before saving this version.");
+  var updated = appended.jobs.find(function (item) { return item.id === record.id; });
+  if (kind === "match-analysis") {
+    var score = Core.parseMatchScore(text);
+    if (score != null) updated.score = score;
   }
-  // Prevent another Tracker action from overwriting the revision during the write.
-  setBusy(true);
   var trackerControls = [$("panel-tracker"), $("panel-job"), $("boardResults")];
   trackerControls.forEach(function (element) { element.inert = true; });
-  $("outputArea").readOnly = true;
   try {
-    await chrome.storage.local.set({ savedJobs: revision.jobs });
-    savedJobs = revision.jobs;
-    savedResumeText = text;
+    await chrome.storage.local.set({ savedJobs: appended.jobs });
+    savedJobs = appended.jobs;
+    return updated;
+  } finally {
+    trackerControls.forEach(function (element) { element.inert = false; });
+  }
+}
+
+async function saveOutputEdits() {
+  var area = $("outputArea");
+  if (!canSaveOutput() || !area.value.trim()) return false;
+  if (area.value === originalOutputText) return true;
+  setBusy(true);
+  try {
+    outputJob = await storeOutput(lastAction, area.value.trim(), outputJob);
+    area.value = area.value.trim();
+    originalOutputText = area.value;
+    outputVersionId = outputJob.outputs.at(-1).id;
+    rememberOutputEdits();
     renderTracker();
-    setStatus("Saved a new resume version in Tracker.", "ok");
+    setStatus("Saved a new version in Tracker.", "ok");
     return true;
   } catch (err) {
     setStatus("Could not save your edits. " + err.message, "error");
     return false;
   } finally {
-    trackerControls.forEach(function (element) { element.inert = false; });
-    $("outputArea").readOnly = false;
     setBusy(false);
   }
 }
 
 $("saveResumeEditsBtn").addEventListener("click", async function () {
-  if (await saveResumeEdits()) $("outputArea").focus();
+  if (await saveOutputEdits()) $("outputArea").focus();
 });
 
 $("continueToFillBtn").addEventListener("click", async function () {
-  if (!(await saveResumeEdits()) || !Core.sameSavedJob(resumeOutputJob, gatherJob())) return;
+  if (!(await saveOutputEdits()) || !Core.sameSavedJob(outputJob, gatherJob())) return;
   userActivateTab("tab-autofill", false);
   $("fillBtn").focus();
   setStatus("Open the application form in the browser tab, then choose Fill this page.");
@@ -1445,61 +1703,90 @@ function createBufferedOutputWriter(area) {
   };
 }
 
-function runGeneration(kind, buildMessages, options) {
+$("cancelGenerationBtn").addEventListener("click", function () {
+  if (generationRequest && generationRequest.controller) generationRequest.controller.abort();
+});
+
+async function runGeneration(kind, buildMessages, options) {
+  if (!canReplaceOutput()) return;
   var generationContext = ctx();
+  var tracked = trackedJob(generationContext.job);
+  if (tracked) generationContext.job.id = tracked.id;
   var messages = buildMessages(generationContext);
-  setBusy(true);
-  showOutput(kind, "");
   var outArea = $("outputArea");
+  var previousText = outArea.value;
+  var trigger = document.activeElement;
+  var controller = new AbortController();
   var writer = createBufferedOutputWriter(outArea);
-  setStatus("Calling your provider… streaming reply below (free tiers can be slow or rate-limited)");
-  var callerOnDelta = options.onDelta;
-  var streamOptions = Object.assign({}, options, {
-    onDelta: function (delta) {
-      writer.append(delta);
-      if (callerOnDelta) callerOnDelta(delta);
+  var canCancel = !!(chrome.runtime && chrome.runtime.connect);
+  var hasDelta = false;
+  var progress = $("generationProgress");
+  generationRequest = { label: outputLabel(kind), controller: canCancel ? controller : null };
+  outArea.value = "";
+  progress.textContent = "Waiting for " + Core.PROVIDERS[activeProvider].label + "…";
+  setStatus("");
+  setBusy(true);
+  updateResumeReference();
+  $(canCancel ? "cancelGenerationBtn" : "outputArea").focus();
+  try {
+    var text = await llm(messages, Object.assign({}, options, {
+      signal: controller.signal,
+      onDelta: function (delta) {
+        if (!hasDelta && delta) {
+          hasDelta = true;
+          progress.textContent = "Drafting " + outputLabel(kind).toLowerCase() + "…";
+        }
+        writer.append(delta);
+      }
+    }));
+    writer.flush();
+    text = kind === "tailored-resume" ? Core.stripCodeFence(text) : String(text || "").trim();
+    if (!text) throw new Error("The provider returned an empty reply. Try again.");
+    if (kind === "tailored-resume" && !hasResumeDocument(text)) {
+      if (document.activeElement === $("cancelGenerationBtn")) outArea.focus();
+      generationRequest = null;
+      showOutput(kind, text, generationContext.job);
+      originalOutputText = "";
+      rememberOutputEdits();
+      setStatus("The provider returned incomplete LaTeX. Finish the draft in the editor or download it for review.", "error");
+      return;
     }
-  });
-  return llm(messages, streamOptions)
-    .then(function (text) {
-      writer.flush();
-      if (kind === "tailored-resume") {
-        text = Core.stripCodeFence(text);
-        if (!text) {
-          outArea.value = "";
-          throw new Error("The provider returned an empty resume. Try tailoring again.");
-        }
-      }
-      // Attach this output (and any parsed match score) to the saved job.
-      var rec = savedJobs.find(function (job) { return Core.sameSavedJob(job, generationContext.job); });
-      if (!rec) {
-        var saved = Core.upsertSavedJob(savedJobs, generationContext.job, Date.now());
-        savedJobs = saved.jobs;
-        rec = saved.job;
-      }
-      showOutput(kind, text, rec);
-      if (rec) {
-        if (kind === "match-analysis") {
-          var score = Core.parseMatchScore(text);
-          if (score != null) { rec.score = score; rec.updatedAt = Date.now(); }
-        }
-        var appended = Core.appendSavedOutput(savedJobs, rec.id, { kind: kind, text: text }, Date.now());
-        if (appended.changed) savedJobs = appended.jobs;
-        persistSavedJobs();
-        renderTracker();
-      }
-      setStatus(
-        kind === "tailored-resume"
-          ? "Tailored resume ready for review."
-          : "Done. Read and edit the output before using it.",
-        "ok"
-      );
-      return text;
-    })
-    .catch(function (err) {
-      setStatus(err.message, "error");
-    })
-    .finally(function () { setBusy(false); });
+    generationRequest.saving = true;
+    progress.textContent = "Saving version to Tracker…";
+    if (document.activeElement === $("cancelGenerationBtn")) outArea.focus();
+    updateGenerationEditor();
+    var record;
+    try {
+      record = await storeOutput(kind, text, generationContext.job);
+    } catch (err) {
+      // Keep the completed draft available for download or a later save.
+      generationRequest = null;
+      showOutput(kind, text, generationContext.job);
+      originalOutputText = "";
+      rememberOutputEdits();
+      setStatus("Your draft is ready. Tracker could not save it. " + err.message, "error");
+      return;
+    }
+    generationRequest = null;
+    showSavedOutput(record.outputs.at(-1), record);
+    renderTracker();
+    setStatus(outputLabel(kind) + " ready for review and saved to Tracker.", "ok");
+  } catch (err) {
+    writer.flush();
+    outArea.value = previousText;
+    setStatus(controller.signal.aborted ? "Generation cancelled." : err.message,
+      controller.signal.aborted ? "" : "error");
+  } finally {
+    var cancelledWithFocus = document.activeElement === $("cancelGenerationBtn");
+    generationRequest = null;
+    updateResumeReference();
+    setBusy(false);
+    if (cancelledWithFocus) {
+      if (lastAction !== "output") outArea.focus();
+      else if (trigger && !trigger.disabled) trigger.focus();
+      else $("tab-generate").focus();
+    }
+  }
 }
 
 $("testBtn").addEventListener("click", function () {
@@ -1531,46 +1818,84 @@ $("coverBtn").addEventListener("click", function () {
 
 // Deterministic ATS check: no provider call. Compares JD terms against the
 // resume text and lists present vs missing, weighted by JD frequency.
-$("keywordBtn").addEventListener("click", function () {
+function renderKeywordReport() {
   var job = gatherJob();
   var resume = $("resumeArea").value;
   var box = $("keywordResults");
-  if (!job.description.trim()) { setStatus("Add a job description first (capture the tab or paste it).", "error"); return; }
-  if (!resume.trim()) { setStatus("Add your resume text in the Profile tab first.", "error"); return; }
+  var previousTerms = box.querySelector("details");
+  var expanded = !!(previousTerms && previousTerms.open);
   box.replaceChildren();
   var original = Core.keywordCoverage(resume, job.description);
   if (!original.checked.length) {
-    setStatus("Add a more detailed posting to check keywords.", "error");
-    return;
+    box.appendChild(panelEl("p", "hint", "Add a more detailed posting to check keywords."));
+    return false;
   }
+  var heading = panelEl("h3", null, "ATS keyword coverage");
+  heading.tabIndex = -1;
+  box.appendChild(heading);
+  var draftNote;
   var cov = original;
-  if (resumeOutputJob && Core.sameSavedJob(resumeOutputJob, job) && $("outputArea").value.trim()) {
+  if (lastAction === "tailored-resume" && outputJob && Core.sameSavedJob(outputJob, job) && $("outputArea").value.trim()) {
     try {
       var blocks = Core.resumePrintBlocks($("outputArea").value);
       var draftText = blocks.map(function (block) { return block.text; }).join("\n");
       cov = Core.keywordCoverage(draftText, job.description);
     } catch (err) {
-      box.appendChild(panelEl("p", "hint", "Showing your profile only. The draft uses unsupported or incomplete LaTeX."));
+      draftNote = "Use the Hasslifi LaTeX template to include this draft in the comparison.";
     }
   }
-  var comparison = cov === original ? "Profile " + cov.coverage + "%"
-    : "Profile " + original.coverage + "% → Draft " + cov.coverage + "%";
-  box.appendChild(panelEl("p", "kw-coverage", comparison));
-  var meter = document.createElement("progress");
-  meter.max = 100;
-  meter.value = cov.coverage;
-  meter.setAttribute("aria-label", "Keyword coverage");
-  box.appendChild(meter);
-  function kwList(heading, terms, cls) {
+  var meters = panelEl("div", "keyword-meters");
+  function coverageMeter(label, result) {
+    var card = panelEl("div", "keyword-meter");
+    card.appendChild(panelEl("p", "tracker-meta", label));
+    card.appendChild(panelEl("p", "kw-coverage", result.coverage + "%"));
+    var meter = document.createElement("progress");
+    meter.max = 100;
+    meter.value = result.coverage;
+    meter.setAttribute("aria-label", label + " keyword coverage");
+    card.appendChild(meter);
+    card.appendChild(panelEl("p", "tracker-meta", result.present.length + " of " + result.checked.length + " terms"));
+    meters.appendChild(card);
+  }
+  coverageMeter("Profile resume", original);
+  if (cov !== original) coverageMeter("Tailored draft", cov);
+  box.appendChild(meters);
+  box.appendChild(panelEl("p", "hint", draftNote || "Terms come from the posting and are weighted by frequency."));
+  function kwList(container, heading, terms, cls) {
     if (!terms.length) return;
-    box.appendChild(panelEl("p", "tracker-meta", heading));
+    container.appendChild(panelEl("p", "tracker-meta", heading));
     var wrap = panelEl("div", "chips");
     terms.forEach(function (t) { wrap.appendChild(panelEl("span", "kw-chip " + cls, t)); });
-    box.appendChild(wrap);
+    container.appendChild(wrap);
   }
-  kwList(cov === original ? "In your profile" : "In your draft", cov.present, "kw-present");
-  kwList("Missing · add only if accurate", cov.missing, "kw-missing");
-  setStatus("Keyword coverage checked locally. " + cov.present.length + " of " + cov.checked.length + " terms matched.", "ok");
+  if (cov !== original) {
+    var added = cov.present.filter(function (term) { return !original.present.includes(term); });
+    var dropped = original.present.filter(function (term) { return !cov.present.includes(term); });
+    kwList(box, "New matches in draft", added, "kw-present");
+    kwList(box, "Profile matches lost in draft", dropped, "kw-missing");
+    if (!added.length && !dropped.length) box.appendChild(panelEl("p", "hint", "The draft matches the same terms as your profile resume."));
+  }
+  var terms = panelEl("details", "details-box");
+  terms.open = expanded;
+  terms.appendChild(panelEl("summary", null, "Keywords (" + cov.present.length + " matched, " + cov.missing.length + " missing)"));
+  kwList(terms, cov === original ? "In your profile" : "In your draft", cov.present, "kw-present");
+  kwList(terms, "Missing · add only if accurate", cov.missing, "kw-missing");
+  box.appendChild(terms);
+  return true;
+}
+
+function refreshKeywordReport() {
+  if (!generationRequest && $("keywordResults").childElementCount) renderKeywordReport();
+}
+
+$("keywordBtn").addEventListener("click", function () {
+  clearTimeout(keywordRefreshTimer);
+  if (renderKeywordReport()) {
+    $("keywordResults").querySelector("h3").focus();
+    setStatus("Keyword coverage checked locally.", "ok");
+  } else {
+    setStatus("Add a more detailed posting to check keywords.", "error");
+  }
 });
 
 // Turn the flat field list from the content script into answer units the
@@ -2060,6 +2385,7 @@ $("answersBtn").addEventListener("click", function () {
   try { requireApiKey(); requireJobAndResume(false); }
   catch (e) { setStatus(e.message, "error"); return; }
 
+  if (!canReplaceOutput()) return;
   setBusy(true);
   setStatus("Reading form fields on this tab…");
   activeTab()
@@ -2079,8 +2405,7 @@ $("answersBtn").addEventListener("click", function () {
         throw new Error("No answerable fields found on this tab. Open the application form page first, then try again.");
       }
       setStatus("Asking your provider to answer " + units.length + " question(s) (each radio/checkbox group counts once, with its options)…");
-      showOutput("screening-answers", "");
-      return generateAnswers(units, function (delta) { $("outputArea").value += delta; });
+      return generateAnswers(units);
     })
     .then(function (generated) {
       var savedCount = Object.keys(generated.accepted).length;
@@ -2524,18 +2849,28 @@ $("copyBtn").addEventListener("click", function () {
     });
 });
 
-$("downloadBtn").addEventListener("click", function () {
-  var text = $("outputArea").value;
-  if (!text.trim()) { setStatus("Nothing to download yet — generate something first.", "error"); return; }
-  var isTex = lastAction === "tailored-resume";
-  if (isTex) text = Core.stripCodeFence(text);
-  var blob = new Blob([text], { type: (isTex ? "text/x-tex" : "text/plain") + ";charset=utf-8" });
+function downloadOutput(text, extension) {
+  var blob = new Blob([text], { type: (extension === "tex" ? "text/x-tex" : "text/plain") + ";charset=utf-8" });
   var a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
-  a.download = lastAction + (isTex ? ".tex" : ".txt");
+  var jobName = outputJob && [outputJob.company, outputJob.title].filter(Boolean).join("-");
+  var slug = jobName && jobName.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-+|-+$/g, "").slice(0, 80);
+  var filename = Object.hasOwn(OUTPUT_LABELS, lastAction) ? lastAction : "output";
+  a.download = [slug, filename].filter(Boolean).join("-") + "." + extension;
   a.click();
   setTimeout(function () { URL.revokeObjectURL(a.href); }, 2000);
+}
+
+$("downloadBtn").addEventListener("click", function () {
+  var text = $("outputArea").value;
+  if (text.trim()) {
+    var isTex = lastAction === "tailored-resume";
+    downloadOutput(isTex ? Core.stripCodeFence(text) : text, isTex ? "tex" : "txt");
+  }
 });
+
+var previewResumeBlocks = [];
+var previewScroll = 0;
 
 $("previewBtn").addEventListener("click", function () {
   var text = $("outputArea").value.trim();
@@ -2543,9 +2878,20 @@ $("previewBtn").addEventListener("click", function () {
   paper.replaceChildren();
   try {
     if (lastAction === "tailored-resume") {
-      Core.resumePrintBlocks(text).forEach(function (block) {
-        var tag = block.kind === "header" ? "h2" : "p";
-        paper.appendChild(panelEl(tag, "doc-" + block.kind, block.text));
+      previewResumeBlocks = Core.resumePrintBlocks(text);
+      var list = null;
+      previewResumeBlocks.forEach(function (block) {
+        if (block.kind === "item") {
+          if (!list) {
+            list = panelEl("ul", "doc-items");
+            paper.appendChild(list);
+          }
+          list.appendChild(panelEl("li", "doc-item", block.text));
+        } else {
+          list = null;
+          var tag = block.kind === "header" ? "h3" : block.kind === "name" ? "h2" : "p";
+          paper.appendChild(panelEl(tag, "doc-" + block.kind, block.text));
+        }
       });
     } else {
       paper.appendChild(panelEl("p", "doc-letter", text));
@@ -2555,6 +2901,8 @@ $("previewBtn").addEventListener("click", function () {
     $("statusMsg").scrollIntoView({ block: "nearest" });
     return;
   }
+  $("downloadPlainResumeBtn").hidden = lastAction !== "tailored-resume";
+  previewScroll = window.scrollY;
   $("main").hidden = true;
   $("appHeader").hidden = true;
   $("printView").hidden = false;
@@ -2565,13 +2913,22 @@ $("previewBtn").addEventListener("click", function () {
 function closePreview() {
   $("printView").hidden = true;
   $("printPaper").replaceChildren();
+  previewResumeBlocks = [];
   $("appHeader").hidden = false;
   $("main").hidden = false;
-  $("previewBtn").focus();
+  $("previewBtn").focus({ preventScroll: true });
+  window.scrollTo(0, previewScroll);
 }
 
 $("closePreviewBtn").addEventListener("click", closePreview);
 $("printBtn").addEventListener("click", function () { window.print(); });
+$("downloadPlainResumeBtn").addEventListener("click", function () {
+  var text = previewResumeBlocks.map(function (block, index) {
+    if (block.kind === "item") return "- " + block.text;
+    return (block.kind === "header" && index ? "\n" : "") + block.text;
+  }).join("\n");
+  if (text) downloadOutput(text + "\n", "txt");
+});
 document.addEventListener("keydown", function (event) {
   if (event.key === "Escape" && !$("printView").hidden) closePreview();
 });
@@ -2649,17 +3006,11 @@ $("extractProfileBtn").addEventListener("click", function () {
     if (!$("resumeArea").value.trim()) throw new Error("Paste or import your resume first.");
   } catch (e) { setStatus(e.message, "error"); return; }
 
+  if (!canReplaceOutput()) return;
   setBusy(true);
-  showOutput("extracted-profile", "");
-  var outArea = $("outputArea");
-  var writer = createBufferedOutputWriter(outArea);
   setStatus("Extracting profile fields from your resume…");
-  llm(Core.profileExtractMessages($("resumeArea").value), {
-    temperature: 0.1,
-    onDelta: function (delta) { writer.append(delta); }
-  })
+  llm(Core.profileExtractMessages($("resumeArea").value), { temperature: 0.1 })
     .then(function (text) {
-      writer.flush();
       var extracted = Core.normalizeProfile(Core.parseJsonLoose(text));
       var filled = [];
       PROFILE_FIELDS.forEach(function (k) {
@@ -2846,7 +3197,6 @@ if ($("importProfileBtn") && $("importProfileFile")) {
         fillJobFields(backup.jobDraft);
       }
       if (backup.savedJobs) {
-        if (resumeOutputJob) showOutput("output", "");
         savedJobs = backup.savedJobs;
         activeJobId = backup.activeJobId;
         renderTracker();
@@ -2908,7 +3258,7 @@ if (chrome.storage && chrome.storage.onChanged) {
 if (!document.querySelector('[role="tab"][aria-selected="true"]')) activateTab("tab-provider", false);
 
 if (chrome.storage && chrome.storage.local) {
-  chrome.storage.local.get(["settings", "settingsByProvider", "profile", "resumeText", "jobDraft", "capturedJob", "latestCapturedJob", "uiTab", "jobSearch", "roleSearch", "savedJobs", "activeJobId", "autoAdvance"], function (stored) {
+  chrome.storage.local.get(["settings", "settingsByProvider", "profile", "resumeText", "jobDraft", "capturedJob", "latestCapturedJob", "uiTab", "jobSearch", "roleSearch", "savedJobs", "activeJobId", "autoAdvance", "generationEdits"], function (stored) {
     stored = stored || {};
     if ($("autoAdvanceInput") && stored.autoAdvance != null) $("autoAdvanceInput").checked = !!stored.autoAdvance;
     // Per-provider slots; the legacy flat settings seed their provider's slot
@@ -2975,6 +3325,8 @@ if (chrome.storage && chrome.storage.local) {
         });
     }
     activeJobId = String(stored.activeJobId || "");
+    restoreOutputEdits(stored.generationEdits);
+    if (!$("panel-generate").hidden) openLatestForCurrentJob();
     updateActiveJobBar();
     renderTracker();
     refreshSavedAnswers();

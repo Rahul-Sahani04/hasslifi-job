@@ -289,6 +289,22 @@ assert.doesNotMatch(tailorMsgs2[1].content, /plain-text layout/);
 assert.match(Core.LATEX_RESUME_TEMPLATE, /\\begin\{document\}/);
 assert.match(Core.LATEX_RESUME_TEMPLATE, /\\end\{document\}/);
 
+// Material prompts only receive the application details each output needs.
+const materialContext = {
+  job: { title: "Engineer", company: "Acme", description: "Build release tooling", url: "https://example.com/job?token=test" },
+  profile: { fullName: "Example Applicant", phone: "555-0100", expectedSalary: "private-salary", noticePeriod: "private-notice" },
+  resumeText: "Built a release pipeline."
+};
+const materialPrompts = [Core.tailorMessages, Core.coverMessages, Core.analyzeMessages].map(build => build(materialContext)[1].content);
+materialPrompts.forEach(prompt => {
+  assert.match(prompt, /Build release tooling/);
+  assert.match(prompt, /Built a release pipeline/);
+  assert.doesNotMatch(prompt, /private-salary|private-notice|token=test/);
+});
+assert.match(materialPrompts[0], /555-0100/);
+assert.doesNotMatch(materialPrompts[1], /555-0100/);
+assert.doesNotMatch(materialPrompts[2], /Example Applicant/);
+
 // stripCodeFence: clean .tex from fenced or prose-prefixed model output.
 assert.strictEqual(
   Core.stripCodeFence("```latex\n\\documentclass{article}\n\\begin{document}x\\end{document}\n```"),
@@ -405,6 +421,8 @@ assert.ok(cov.coverage > 0 && cov.coverage < 100, "coverage between");
 assert.strictEqual(Core.keywordCoverage("", "").coverage, 0);
 assert.deepStrictEqual(Core.keywordCoverage("react react", "").checked, []);
 assert.ok(Core.extractKeywords(jdText, 3).length <= 3);
+assert.deepStrictEqual(Core.keywordCoverage("", "Use constructor, constructor.").missing, ["constructor"]);
+assert.deepStrictEqual(Core.keywordCoverage("constructor", "Use constructor, constructor.").present, ["constructor"]);
 
 // upsertSavedJob: insert, then update by URL preserving status/outputs/score
 const up1 = Core.upsertSavedJob([], { title: "Engineer", company: "Acme", url: "https://x.com/j/1#apply" }, 1000);
