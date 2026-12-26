@@ -52,7 +52,14 @@ The side panel has seven tabs, in workflow order:
 - **Job-site search links** — builds ready-to-open searches on Indeed,
   LinkedIn, Glassdoor, and Wellfound (direct), plus Lever, Greenhouse, and
   Ashby via Google `site:` queries, with keyword/location/recency applied.
-  Nothing is scraped; open a posting, then capture it in the Job tab.
+  Pick several suggestions or type alternatives separated by commas.
+  For example, `Software Engineer, Full Stack Engineer, Web Developer` gives
+  `site:jobs.lever.co ("Software Engineer" OR "Full Stack Engineer" OR "Web Developer")`
+  on Lever. Google links and **Copy query** use the same alternatives.
+  Expand **Search each phrase separately on Google** to check a single title
+  across the selected sites with the same filters.
+  Put quotes around a title containing a comma to keep it together.
+  Open a posting, then capture it in the Job tab. Nothing is scraped.
 - **Live company boards** — fetches real openings from a company's public
   Greenhouse, Lever, or Ashby board API (no scraping, no key):
   - Enter board slugs or board URLs (e.g. `stripe, figma` or

@@ -232,6 +232,30 @@ assert.strictEqual(capped.keywords.length, 15);
 assert.deepStrictEqual(Core.normalizeRoleSearch(null), { roles: [], keywords: [], location: "" });
 assert.deepStrictEqual(Core.normalizeRoleSearch("nope"), { roles: [], keywords: [], location: "" });
 
+// Find: each selection is an alternative, even when two titles share a word.
+const leverSites = [{ domain: "site:jobs.lever.co" }];
+const titles = ["Software Engineer", "Full Stack Engineer", "Web Developer"];
+const titleGroup = '("Software Engineer" OR "Full Stack Engineer" OR "Web Developer")';
+assert.strictEqual(Core.googleJobQuery(leverSites, [titles[0]]), 'site:jobs.lever.co "Software Engineer"');
+assert.deepStrictEqual(Core.searchPhrases(' Software Engineer, Full Stack Engineer; Web Developer, "software engineer", '), titles);
+assert.deepStrictEqual(Core.searchPhrases(' , ; "" '), []);
+assert.strictEqual(Core.googleJobQuery(leverSites, titles), "site:jobs.lever.co " + titleGroup);
+assert.strictEqual(Core.googleJobQuery(leverSites.concat({ domain: "site:jobs.ashbyhq.com" }), titles, "Remote", ["internship"]),
+  "(site:jobs.lever.co OR site:jobs.ashbyhq.com) " + titleGroup + " Remote (internship OR intern)");
+assert.strictEqual(Core.googleJobQuery(leverSites, Core.searchPhrases('"Engineer, Platform", C++, C#, .NET')),
+  'site:jobs.lever.co ("Engineer, Platform" OR "C++" OR "C#" OR ".NET")');
+assert.strictEqual(Core.googleJobQuery(leverSites, Core.searchPhrases('"Software Engineer" OR "Web Developer"'), "London"),
+  'site:jobs.lever.co ("Software Engineer" OR "Web Developer") London');
+assert.strictEqual(Core.googleJobQuery(leverSites, ['"Software Engineer" -senior']), 'site:jobs.lever.co "Software Engineer" -senior');
+assert.deepStrictEqual(Core.searchPhrases("JavaScript, java, JAVA").map(Core.searchPhraseKey), ["javascript", "java"]);
+const previousSuggestions = { roles: titles, keywords: ["Software", "Engineer", "C++"] };
+assert.strictEqual(Core.restoreSearchPhrases(titles.join(" "), previousSuggestions), titles.join(", "));
+assert.strictEqual(Core.restoreSearchPhrases("Software Engineer C++", previousSuggestions), "Software Engineer, C++");
+assert.strictEqual(Core.restoreSearchPhrases("Software Engineer", previousSuggestions), "Software Engineer");
+assert.strictEqual(Core.restoreSearchPhrases("Software Engineer II", previousSuggestions), "Software Engineer II");
+assert.strictEqual(Core.restoreSearchPhrases('"Software Engineer C++"', previousSuggestions), '"Software Engineer C++"');
+assert.strictEqual(Core.restoreSearchPhrases("Full Stack Engineer", null), "Full Stack Engineer");
+
 // Per-provider settings: each provider keeps its own key/model/base URL, and
 // the legacy flat settings migrate into their provider's slot only.
 assert.deepStrictEqual(

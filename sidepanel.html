@@ -82,9 +82,10 @@
           <div id="keywordSuggestions" class="chips"></div>
           <p class="hint" id="roleSearchNote"></p>
         </div>
-        <label for="searchKeywordsInput">Role or keywords
-          <input id="searchKeywordsInput" name="searchKeywords" autocomplete="off" spellcheck="false" placeholder="e.g. &quot;Full stack developer&quot;" />
+        <label for="searchKeywordsInput">Roles or keywords
+          <input id="searchKeywordsInput" name="searchKeywords" autocomplete="off" spellcheck="false" aria-describedby="searchKeywordsHint" placeholder="Software Engineer, Web Developer" />
         </label>
+        <p class="hint" id="searchKeywordsHint">Separate alternatives with commas. Google searches for any of the phrases.</p>
         <label for="searchLocationInput">Location (optional)
           <input id="searchLocationInput" name="searchLocation" autocomplete="off" placeholder="Any location" />
         </label>
@@ -126,6 +127,10 @@
           <button id="copyQueryBtn" class="btn-secondary" type="button">Copy query</button>
         </div>
         <ul id="searchResults" class="results" aria-label="Job search results"></ul>
+        <details id="individualSearches" class="details-box" hidden>
+          <summary>Search each phrase separately on Google</summary>
+          <ul id="individualSearchLinks" class="results" aria-label="Single phrases across selected sites"></ul>
+        </details>
 
         <h3 class="section-heading">Live company boards</h3>
         <p class="hint">Filter public openings by role, location and experience. Date filters apply to search links only.</p>

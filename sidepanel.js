@@ -832,8 +832,8 @@ function selectedLevels() {
 }
 
 function readSearchInput() {
-  var keywords = $("searchKeywordsInput").value.trim();
-  if (!keywords) {
+  var phrases = Core.searchPhrases($("searchKeywordsInput").value);
+  if (!phrases.length) {
     setStatus("Type a role or keyword first, e.g. Full stack developer.", "error");
     $("searchKeywordsInput").focus();
     return null;
@@ -844,25 +844,12 @@ function readSearchInput() {
     return null;
   }
   return {
-    keywords: keywords,
+    phrases: phrases,
     location: $("searchLocationInput").value.trim(),
     recency: $("searchRecencySelect").value,
     levels: selectedLevels(),
     sites: sites
   };
-}
-
-function quotedKeywords(keywords) {
-  if (/["]|(\bOR\b|\bsite:|\s-\S)/i.test(keywords)) return keywords;
-  return '"' + keywords + '"';
-}
-
-function googleQueryFor(sites, keywords, location, levels) {
-  var query = sites.map(function (s) { return s.domain; }).join(" OR ") + " " + quotedKeywords(keywords);
-  if (location) query += " " + location;
-  var group = Core.experienceGoogleGroup(levels);
-  if (group) query += " " + group;
-  return query;
 }
 
 // Level wordings appended to direct-site keyword searches (Indeed, Glassdoor,
@@ -935,64 +922,66 @@ function buildSearchLinks(input) {
   if (input.sites.length > 1) {
     links.push({
       label: "Google — all selected sites",
-      url: googleSearchUrl(googleQueryFor(input.sites, input.keywords, input.location, input.levels), input.recency)
+      url: googleSearchUrl(Core.googleJobQuery(input.sites, input.phrases, input.location, input.levels), input.recency)
     });
   }
   input.sites.forEach(function (site) {
-    var phrase = quotedKeywords(input.keywords) + (input.location ? " " + input.location : "");
-    var group = Core.experienceGoogleGroup(input.levels);
-    if (group) phrase += " " + group;
     links.push({
       label: site.label + (site.kind === "google" ? " (via Google)" : ""),
       url: site.kind === "google"
-        ? googleSearchUrl(site.domain + " " + phrase, input.recency)
-        : directSearchUrl(site, input.keywords, input.location, input.recency, input.levels)
+        ? googleSearchUrl(Core.googleJobQuery([site], input.phrases, input.location, input.levels), input.recency)
+        : directSearchUrl(site, input.phrases.join(" "), input.location, input.recency, input.levels)
     });
   });
   return links;
 }
 
+function appendSearchLink(list, label, url) {
+  var item = document.createElement("li");
+  var anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.target = "_blank";
+  anchor.rel = "noopener noreferrer";
+  anchor.textContent = label;
+  anchor.appendChild(panelEl("span", "visually-hidden", " (opens in new tab)"));
+  item.appendChild(anchor);
+  list.appendChild(item);
+}
+
+function clearSearchResults() {
+  $("searchResults").replaceChildren();
+  $("individualSearchLinks").replaceChildren();
+  $("individualSearches").hidden = true;
+}
+
 function renderSearchResults() {
   var input = readSearchInput();
+  clearSearchResults();
   if (!input) return;
   var links = buildSearchLinks(input);
-  var list = $("searchResults");
-  list.replaceChildren();
+  var levelLabels = input.levels.map(function (id) { return Core.EXPERIENCE_LEVELS[id].label; }).join(", ");
+  var suffix = " — " + input.phrases.join(", ") + (levelLabels ? " · " + levelLabels : "");
   links.forEach(function (link) {
-    var item = document.createElement("li");
-    var anchor = document.createElement("a");
-    anchor.href = link.url;
-    anchor.target = "_blank";
-    anchor.rel = "noopener noreferrer";
-    var levelLabels = (input.levels || []).map(function (id) {
-      return Core.EXPERIENCE_LEVELS[id] ? Core.EXPERIENCE_LEVELS[id].label : id;
-    }).join(", ");
-    anchor.textContent = link.label + " — " + input.keywords + (levelLabels ? " · " + levelLabels : "");
-    var hint = document.createElement("span");
-    hint.className = "visually-hidden";
-    hint.textContent = " (opens in new tab)";
-    anchor.appendChild(hint);
-    item.appendChild(anchor);
-    list.appendChild(item);
+    appendSearchLink($("searchResults"), link.label + suffix, link.url);
   });
-  setStatus(links.length + (links.length === 1 ? " search" : " searches") + " ready below — open one, then capture the posting in the Job tab.", "ok");
-}
-
-function escapeRegExp(s) {
-  return String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
-function keywordIsActive(keyword) {
-  var cur = $("searchKeywordsInput").value.trim().toLowerCase();
-  return !!cur && cur.indexOf(String(keyword).trim().toLowerCase()) >= 0;
+  if (input.phrases.length > 1) {
+    $("individualSearches").hidden = false;
+    input.phrases.forEach(function (phrase) {
+      var query = Core.googleJobQuery(input.sites, [phrase], input.location, input.levels);
+      appendSearchLink($("individualSearchLinks"), phrase, googleSearchUrl(query, input.recency));
+    });
+  }
+  var count = links.length + (input.phrases.length > 1 ? input.phrases.length : 0);
+  setStatus(count + (count === 1 ? " search" : " searches") + " ready below — open one, then capture the posting in the Job tab.", "ok");
 }
 
 function refreshSuggestionChips() {
+  var active = new Set(Core.searchPhrases($("searchKeywordsInput").value).map(Core.searchPhraseKey));
   ["roleSuggestions", "keywordSuggestions"].forEach(function (id) {
     var list = $(id);
     if (!list) return;
     Array.prototype.forEach.call(list.querySelectorAll("button"), function (btn) {
-      btn.setAttribute("aria-pressed", keywordIsActive(btn.getAttribute("data-keyword") || "") ? "true" : "false");
+      btn.setAttribute("aria-pressed", String(active.has(Core.searchPhraseKey(btn.getAttribute("data-keyword")))));
     });
   });
 }
@@ -1003,19 +992,22 @@ function refreshSuggestionChips() {
 // resume when that is still blank. Links rebuild on every toggle.
 function toggleSearchPhrase(phrase, btn) {
   var input = $("searchKeywordsInput");
-  var cur = input.value.trim();
-  if (keywordIsActive(phrase)) {
-    input.value = cur.replace(new RegExp(escapeRegExp(phrase), "i"), "").replace(/\s+/g, " ").trim();
+  var phrases = Core.searchPhrases(input.value);
+  var key = Core.searchPhraseKey(phrase);
+  var index = phrases.map(Core.searchPhraseKey).indexOf(key);
+  if (index >= 0) {
+    phrases.splice(index, 1);
   } else {
-    input.value = cur ? cur + " " + phrase : phrase;
+    phrases.push(/[,;]/.test(phrase) ? '"' + phrase.replace(/"/g, "") + '"' : phrase);
     if (btn && btn.getAttribute("data-role") === "true" && lastRoleSearch.location && !$("searchLocationInput").value.trim()) {
       $("searchLocationInput").value = lastRoleSearch.location;
     }
   }
+  input.value = phrases.join(", ");
   saveJobSearch();
   refreshSuggestionChips();
   if (input.value.trim()) renderSearchResults();
-  else $("searchResults").replaceChildren();
+  else clearSearchResults();
 }
 
 function toggleSuggestedKeyword(keyword, btn) {
@@ -1042,7 +1034,6 @@ function renderRoleSuggestions(suggested) {
     btn.textContent = role;
     btn.setAttribute("data-keyword", role);
     btn.setAttribute("data-role", "true");
-    btn.setAttribute("aria-pressed", keywordIsActive(role) ? "true" : "false");
     btn.addEventListener("click", function () { toggleSuggestedRole(role, btn); });
     item.appendChild(btn);
     rolesList.appendChild(item);
@@ -1052,10 +1043,10 @@ function renderRoleSuggestions(suggested) {
     btn.type = "button";
     btn.textContent = keyword;
     btn.setAttribute("data-keyword", keyword);
-    btn.setAttribute("aria-pressed", keywordIsActive(keyword) ? "true" : "false");
     btn.addEventListener("click", function () { toggleSuggestedKeyword(keyword, btn); });
     chipsList.appendChild(btn);
   });
+  refreshSuggestionChips();
   var note = $("roleSearchNote");
   if (note) {
     note.textContent = lastRoleSearch.location
@@ -1097,7 +1088,7 @@ $("searchJobsBtn").addEventListener("click", renderSearchResults);
 $("copyQueryBtn").addEventListener("click", function () {
   var input = readSearchInput();
   if (!input) return;
-  var query = googleQueryFor(input.sites, input.keywords, input.location, input.levels);
+  var query = Core.googleJobQuery(input.sites, input.phrases, input.location, input.levels);
   navigator.clipboard.writeText(query)
     .then(function () { setStatus("Google query copied — paste it into Google.", "ok"); })
     .catch(function () { setStatus("Clipboard blocked — press Search jobs and copy the Google link instead.", "error"); });
@@ -1261,6 +1252,7 @@ $("fetchBoardsBtn").addEventListener("click", function () {
 
 function gatherJobSearch() {
   return {
+    phraseList: true,
     keywords: $("searchKeywordsInput").value,
     location: $("searchLocationInput").value,
     recency: $("searchRecencySelect").value,
@@ -1279,10 +1271,11 @@ function updateFilterLabel() {
 }
 
 function saveJobSearch(event) {
+  if (event && event.target === $("searchKeywordsInput")) refreshSuggestionChips();
   updateFilterLabel();
   if (event && $("searchResults").children.length) {
     if ($("searchKeywordsInput").value.trim() && selectedSites().length) renderSearchResults();
-    else $("searchResults").replaceChildren();
+    else clearSearchResults();
   }
   if (event && (event.target === $("boardTokensInput") || event.target === $("boardTypeSelect"))) {
     currentBoardJobs = [];
@@ -3290,9 +3283,13 @@ if (chrome.storage && chrome.storage.local) {
       hasJobDraft = !!stored.jobDraft;
       if (!hasJobDraft && stored.capturedJob && !stored.capturedJob.capturedAt) saveJob();
     }
+    var suggestions = stored.roleSearch && Core.normalizeRoleSearch(stored.roleSearch);
     if (stored.jobSearch) {
       var savedSearch = stored.jobSearch;
-      if (savedSearch.keywords) $("searchKeywordsInput").value = savedSearch.keywords;
+      if (typeof savedSearch.keywords === "string") {
+        $("searchKeywordsInput").value = savedSearch.phraseList ? savedSearch.keywords
+          : Core.restoreSearchPhrases(savedSearch.keywords, suggestions);
+      }
       if (savedSearch.location) $("searchLocationInput").value = savedSearch.location;
       if (["any", "day", "3days", "week", "month"].indexOf(savedSearch.recency) >= 0) {
         $("searchRecencySelect").value = savedSearch.recency;
@@ -3315,7 +3312,7 @@ if (chrome.storage && chrome.storage.local) {
       }
     }
     updateFilterLabel();
-    if (stored.roleSearch) renderRoleSuggestions(Core.normalizeRoleSearch(stored.roleSearch));
+    if (suggestions) renderRoleSuggestions(suggestions);
     if (Array.isArray(stored.savedJobs)) {
       savedJobs = stored.savedJobs.filter(function (j) { return j && typeof j === "object"; })
         .map(function (j) {
