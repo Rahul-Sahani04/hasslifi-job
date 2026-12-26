@@ -13,6 +13,10 @@
     if (!html) return "";
     if (typeof DOMParser !== "undefined") {
       var doc = new DOMParser().parseFromString(String(html), "text/html");
+      // Keep qualification headings separate from required/preferred bullets.
+      doc.querySelectorAll("p, div, br, li, h1, h2, h3, h4, h5, h6").forEach(function (node) {
+        node.after("\n");
+      });
       return (doc.body && doc.body.textContent ? doc.body.textContent : "").trim();
     }
     return String(html).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();

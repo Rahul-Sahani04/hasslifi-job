@@ -6,12 +6,14 @@ applications, and autofilling forms, using **your own** Groq, NVIDIA NIM, or
 OpenAI-compatible API key. It began as an independent recreation of the Rezifi
 job-application extension; it is not affiliated with or endorsed by Rezifi.
 
-There is no Hasslifi account, sign-in, paywall, or server here. Your key, profile,
-resume, saved answers, tracked jobs, and generated outputs live in
-`chrome.storage.local` (this browser only) and are sent only to the provider
-you choose. Board listings are fetched directly from each company's public
-board API — only the board slug goes in the URL; keyword/location filtering
-happens locally in the panel.
+**You can search and track jobs without an API key.** AI features such as
+resume suggestions and tailoring use the provider you configure. There is no
+Hasslifi account, server or paywall.
+
+Your key, profile, resume, saved answers, tracked jobs and outputs stay in
+`chrome.storage.local` in this browser. AI requests go directly to your
+chosen provider. The live board fetches public listings by company and filters
+them locally. Opening a search link shares the search terms with that site.
 
 > Honest note on "unlimited and free": Groq and NVIDIA free tiers have rate
 > limits and quotas. There is no paywall here, and it does not make any
@@ -22,8 +24,8 @@ happens locally in the panel.
 The side panel has seven tabs, in workflow order:
 
 - **Provider** — your provider, API key, and model (each provider keeps its own).
-- **Find** — discover postings: AI role suggestions, job-site search links, and
-  live company-board listings.
+- **Find** — search job sites, get role suggestions, or open live company
+  listings in a separate browser tab.
 - **Job** — the posting on the current tab, captured or pasted, plus Save to Tracker.
 - **Tracker** — your saved jobs with application status, notes, match scores,
   and the texts generated for each job.
@@ -38,46 +40,90 @@ The side panel has seven tabs, in workflow order:
 
 ### Find jobs
 
-- **Suggest roles & keywords from resume** — text-only: one provider call over
-  the resume text in the Profile tab (plus profile) returns up to 5 grounded
-  job titles, 8–12 search keywords copied from the resume (no invented skills,
-  no inflated seniority), and the stated location if any. Roles and keywords
-  render as small pickable chips: clicking toggles the phrase in/out of the
-  search box, so several roles can be selected together (selecting a role also
-  fills Location if blank), and the site search links rebuild on every pick.
-  The recency filter includes **Last 3 days** (Indeed `fromage=3`,
-  LinkedIn `f_TPR=r259200`, Glassdoor `fromAge=3`, Google custom date range).
-  Suggestions are saved locally and restored on reopen. No job-description
-  capture is needed for this step.
-- **Job-site search links** — builds ready-to-open searches on Indeed,
-  LinkedIn, Glassdoor, and Wellfound (direct), plus Lever, Greenhouse, and
-  Ashby via Google `site:` queries, with keyword/location/recency applied.
-  Pick several suggestions or type alternatives separated by commas.
-  For example, `Software Engineer, Full Stack Engineer, Web Developer` gives
-  `site:jobs.lever.co ("Software Engineer" OR "Full Stack Engineer" OR "Web Developer")`
-  on Lever. Google links and **Copy query** use the same alternatives.
-  Expand **Search each phrase separately on Google** to check a single title
-  across the selected sites with the same filters.
-  Put quotes around a title containing a comma to keep it together.
-  Open a posting, then capture it in the Job tab. Nothing is scraped.
-- **Live company boards** — fetches real openings from a company's public
-  Greenhouse, Lever, or Ashby board API (no scraping, no key):
-  - Enter board slugs or board URLs (e.g. `stripe, figma` or
-    `https://boards.greenhouse.io/stripe`), or pick a board type.
-    **Auto** tries Greenhouse → Lever → Ashby per slug until one returns that
-    provider's JSON shape (a recognized board with zero openings counts).
-  - Adjust keywords, location and experience after fetching to refine the list
-    locally. **Remote only** uses the board's work type or location. **Hide
-    tracked jobs** removes postings already in Tracker. Results are deduplicated
-    by URL and ranked with more weight on title matches. The panel shows the
-    first 100 matches. The recency filter applies to search links only.
-  - Each listing shows title/company/location/work type/salary/posted date and
-    the source board, with **Load in Job tab** (fills every field, including
-    the description when the board API provides one) and **Save to Tracker**
-    (disabled as "Saved ✓" once tracked).
-  - Requests time out after 15s; boards that fail are listed by name without
-    blocking the others. Board names/type are saved locally with the rest of
-    the Find settings.
+| To do this | Start here |
+| --- | --- |
+| Search across job sites | **Find → Search job sites** |
+| Read listings side by side with their descriptions | **Find → Open job board** |
+| Get ideas from your resume | **Find → Resume suggestions → Suggest roles & keywords** (requires a provider key) |
+
+The side panel and the full-page job board share roles, locations and
+experience settings. Opening the board again in the same browser window
+returns to your existing tab.
+
+#### Search multiple roles and locations
+
+1. Enter roles separated by commas, such as `Software Engineer, Web Developer`.
+   You can also select several resume suggestions. Selecting a role fills a
+   blank location if your resume supplied one.
+2. Under **Locations**, click **Choose** to toggle Delhi, Mumbai, Pune,
+   Bangalore, Remote or Remote (Global). You can also enter your own list.
+   Quote a single place or title containing a comma, such as `"Pune, India"`.
+3. Expand **Filters** to change the sites, posting date or experience level.
+   Click **Search job sites** to build links, or **Copy query** to copy the
+   combined Google query.
+
+For example, selecting Lever and entering `Delhi, Pune, Bangalore` produces
+this query with the two roles above and no experience filter.
+
+```text
+site:jobs.lever.co ("Software Engineer" OR "Web Developer") (Delhi OR Pune OR Bangalore OR Bengaluru)
+```
+
+Google can match either role in any selected location. **Search one location
+at a time** and **Search each phrase separately on Google** let you check
+individual searches without changing your selections.
+
+- **Remote** includes jobs restricted to specific countries. For worldwide
+  openings, choose **Remote (Global)** alone. It searches for wording such as
+  “work from anywhere”. Check the posting for country and work eligibility rules.
+- Lever, Greenhouse and Ashby use Google site searches. Indeed, LinkedIn,
+  Glassdoor and Wellfound offer direct links for a single city or **Remote**.
+  Multiple locations and **Remote (Global)** use Google for all selected sites.
+- **Posted within** applies to search links where supported, including
+  **Last 3 days**. It does not filter live company listings.
+
+#### Browse live company boards
+
+1. Open the job board and choose up to 20 companies. Search the directory by
+   company or board type, or enter board names such as `stripe, figma` or
+   a board URL such as `https://boards.greenhouse.io/stripe`.
+2. Click **Fetch live listings**. The extension requests public Greenhouse,
+   Lever and Ashby data directly. Auto-detect tries those providers in order
+   and remembers successful matches during the session. A board with zero
+   openings counts as a successful match. Failed boards are listed separately.
+3. Refine results locally. Keyword matches in titles rank higher than matches
+   in descriptions. Under **Filters**, enable **Match titles only** for whole
+   phrases in titles, **Remote only** for remote work or **Hide tracked jobs**
+   to skip jobs already in Tracker.
+4. Use **Previous** and **Next** to browse six openings at a time. Select a
+   row to read its description. On narrow screens, **All results** returns
+   to your place in the list.
+5. **Save to Tracker** saves the listing without leaving the board.
+   **Load in Job tab** replaces the current side-panel draft with that posting.
+   **Open posting** opens the employer's page.
+
+#### Filter by required experience
+
+Choose **Maximum required experience** on the board or under **Find → Filters**.
+The local check reads the title and description and shows the relevant wording
+on the board and in the Job tab. The following examples use **0–2 years**.
+
+| Posting says | Default result |
+| --- | --- |
+| 2–4 years required | Within the limit because the minimum is 2 |
+| 3+ years required | Hidden on the board |
+| 1 year required, 3 years preferred | Shown as a stretch |
+| No clear minimum | Shown as unclear |
+
+Board filters let you show higher minimums or hide stretches and unclear
+requirements independently. Choose **Any experience** to disable the limit
+or **Custom limit** to enter a cutoff in half-year steps.
+
+For limits up to three years, Find offers an extra Google search with
+early-career keywords unless you already selected experience levels. Google
+cannot enforce a numerical limit. The local check looks for English wording
+and can miss unusual phrasing or alternative qualifications. Review the
+original posting before deciding whether to apply.
 
 ### Capture and track a job
 
@@ -271,10 +317,9 @@ click **Reload** for the extension and refresh the application tab.
 3. **Load unpacked** → select this folder (`hasslifi-job`).
 4. Pin the icon, open a job posting, and press `Ctrl+Shift+Y` / `Command+Shift+Y`
    (or the toolbar icon) to open the side panel.
-5. In the panel: choose a provider, paste your API key, Test connection, fill
-   your profile + resume — then either capture the posting on the current tab,
-   search the Find tab, or fetch live listings from a company board. Save jobs
-   to the Tracker, generate against them, and Fill applications page by page.
+5. Start with **Find → Open job board** to browse jobs without a key.
+   For AI features, choose a provider, enter your API key, run **Test
+   connection**, and add your resume under **Profile**.
 
 Because the content script matches all sites (like the original's any-site
 autofill), Chrome will warn about broad site access at install time.
@@ -282,22 +327,22 @@ autofill), Chrome will warn about broad site access at install time.
 ## Verify
 
 ```sh
-node --check lib/core.js background.js content.js sidepanel.js
+for file in lib/core.js background.js content.js sidepanel.js find.js jobs.js; do node --check "$file" || exit 1; done
 node tests/core.test.js
 python3 -m json.tool manifest.json > /dev/null
 ```
 
-Then manually in the browser: load unpacked, Test connection with a real key,
-capture a posting (check salary/type/work-type fields when the posting lists
-them), save it to the Tracker and reopen it, run **Check ATS keyword coverage**
-(no provider call), tailor a resume, and try **Fetch live listings** for a
-known board (e.g. `stripe`) with a keyword filter — Load one listing into the
-Job tab and Save another to the Tracker. Open any application form → **Fill
-application on this page** (it asks the provider about fields your profile/
-saved answers do not cover, including radio/checkbox groups), and confirm
-sensitive fields stayed empty, unpicked options show as "Not selected", and
-nothing auto-submitted. **Answer on-page questions** remains available to
-preview/edit answers before filling.
+In an unpacked copy, check these workflows in Chrome.
+
+- Search for two roles and two cities. Check the groups in **Copy query**,
+  try a single location and reopen the panel to confirm the choices persist.
+- Fetch a company board, change pages, filter by title and experience, and
+  open a preview. Save one listing to Tracker and load another into Job.
+- Capture a posting and check salary, employment type and work arrangement
+  where available. Save it, reopen it and run **Check ATS keyword coverage**.
+- With a configured key, test the connection, tailor a resume and download
+  the LaTeX file. On a test application form, confirm sensitive fields stay
+  empty, unanswered choices are flagged and nothing submits automatically.
 
 ## Layout
 
@@ -313,9 +358,12 @@ preview/edit answers before filling.
   form-field listing, autofill (no clicks).
 - `sidepanel.html/.css/.js` + `tokens.css` + `base.css` — the panel UI:
   OKLCH light/dark design tokens, accessible base styles, Provider/Find/Job/
-  Tracker/Profile/Generate/Fill tabs, live-board fetching, Tracker rendering
+  Tracker/Profile/Generate/Fill tabs, Tracker rendering
   and CSV export, saved-answers manager, JSON backup, and generation/autofill
   actions.
+- `jobs.html/.css/.js` — full-page company picker, live-board fetching,
+  paginated results and job preview. `find.js` shares search controls,
+  saved criteria and experience display with the side panel.
 - `tests/core.test.js` — unit tests for the shared logic above (providers,
   prompts, matching, keyword coverage, Tracker, live boards).
 - `docs/sample-latex-resume.md` — anonymised sample LaTeX resume template with

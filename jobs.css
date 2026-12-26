@@ -1,0 +1,185 @@
+/* Full tab, using the side panel's controls, type and color tokens. */
+body {
+  max-width: var(--container);
+  margin-inline: auto;
+  padding: 0 var(--gutter) var(--space-md);
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+}
+header, .brand, #criteria, #paging, #preview .actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+}
+header {
+  border-bottom: var(--rule-hair) solid var(--color-rule);
+  padding-block: var(--space-md);
+  margin-bottom: var(--space-md);
+}
+.brand { font-weight: 700; font-size: var(--text-lg); letter-spacing: var(--tracking-display); }
+header h1 {
+  border-left: var(--rule-hair) solid var(--color-ink-rule);
+  padding-left: var(--space-sm);
+  margin-right: auto;
+  font-size: var(--text-lg);
+  color: var(--color-muted);
+  font-weight: 500;
+}
+main, #workspace, #openings, #preview {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  flex: 1;
+}
+button, label, .section-top, #preview .actions { margin: 0; }
+#boardStatus:not(:empty), #boardErrors:not(:empty) { margin: 0 0 var(--space-xs); }
+#companyPicker {
+  width: min(100%, 62rem);
+  margin: auto;
+  padding-block: var(--space-lg);
+}
+#companyHeading, #previewTitle { font-size: var(--text-display); line-height: 1.12; max-width: none; }
+#companyCount { color: var(--color-muted); margin-top: var(--space-xs); }
+.company-fields {
+  display: grid;
+  grid-template-columns: 1fr 1.25fr 1fr;
+  gap: var(--space-md);
+  margin-block: var(--space-lg) var(--space-md);
+}
+#boardTokensInput { min-height: var(--space-xl); min-width: 0; }
+#companyChoices {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(9rem, 100%), 1fr));
+  gap: var(--space-xs);
+}
+#companyChoices button {
+  background: var(--color-paper-3);
+  color: var(--color-ink);
+  border-color: var(--color-rule);
+  padding: var(--space-sm);
+  display: grid;
+  justify-content: start;
+  text-align: left;
+  gap: var(--space-2xs);
+}
+#companyChoices button span {
+  color: var(--color-muted);
+  font-weight: 400;
+  font-size: var(--text-xs);
+  text-transform: capitalize;
+}
+#companyChoices button[aria-pressed="true"]::after {
+  content: "✓";
+  position: absolute;
+  right: var(--space-xs);
+  top: var(--space-xs);
+}
+#companyPicker .actions { margin-top: var(--space-lg); justify-content: flex-end; }
+#companyPicker #fetchBoardsBtn { width: auto; }
+#criteria { align-items: flex-end; flex-wrap: wrap; margin-bottom: var(--space-md); }
+#criteria label { min-width: 0; flex: 1 1 11rem; }
+#criteria label:first-child { flex-grow: 1.8; }
+#criteria #customLimitLabel { flex: 0 1 8rem; }
+#filters {
+  width: min(24rem, 95vw);
+  background: var(--color-paper-3);
+  color: var(--color-ink);
+  padding: var(--space-lg);
+  border: var(--rule-hair) solid var(--color-rule);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-card);
+}
+#filters::backdrop { background: color-mix(in oklch, var(--color-ink) 20%, transparent); }
+#filters .checks { margin-bottom: var(--space-sm); }
+#filters .btn-primary { width: 100%; }
+#panes {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  gap: var(--space-lg);
+  min-height: 0;
+  flex: 1;
+}
+#boardCount, #pageNumber, #previewMeta, #emptyState p {
+  font-size: var(--text-sm);
+  color: var(--color-muted);
+  font-variant-numeric: tabular-nums;
+}
+#boardResults {
+  list-style: none;
+  margin: 0;
+  padding: var(--space-2xs);
+  overflow-y: auto;
+  min-height: 0;
+}
+#boardResults li + li { margin-top: var(--space-2xs); }
+.listing {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-2xs) var(--space-xs);
+  align-items: center;
+  width: 100%;
+  padding: var(--space-sm);
+  text-align: left;
+  background: transparent;
+  color: var(--color-ink);
+}
+.listing strong, .listing span {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.listing strong { font-size: var(--text-md); }
+.listing span { grid-column: 1; color: var(--color-muted); font-weight: 400; }
+.listing small { grid-column: 2; grid-row: 1 / span 2; font-size: var(--text-xs); }
+.listing .above { color: var(--color-error); }
+.listing .within { color: var(--color-success); }
+.listing .stretch { color: var(--color-due); }
+.listing:hover, #companyChoices button:hover { border-color: var(--color-ink-rule); }
+.listing[aria-pressed="true"], #companyChoices button[aria-pressed="true"] {
+  background: var(--color-accent-subtle);
+  border-color: var(--color-accent-border);
+  color: var(--color-accent);
+}
+#paging { justify-content: space-between; padding-block: var(--space-xs); }
+#preview, #emptyState {
+  background: var(--color-paper-3);
+  border: var(--rule-hair) solid var(--color-rule);
+  border-radius: var(--radius-card);
+  padding: var(--space-lg);
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+#previewCompany { color: var(--color-accent); font-weight: 600; }
+#previewTitle { margin: var(--space-xs) 0; }
+#preview .experience-check { font-size: var(--text-sm); margin-block: var(--space-md); }
+#posting { margin-left: auto; color: var(--color-accent); font-weight: 600; }
+#description {
+  border-top: var(--rule-hair) solid var(--color-rule);
+  padding-top: var(--space-md);
+  margin-top: var(--space-md);
+  overflow: auto;
+  min-height: 9rem;
+  line-height: 1.65;
+  font-size: var(--text-md);
+  white-space: pre-line;
+}
+#backToList { display: none; }
+#emptyState { align-content: center; text-align: center; }
+#emptyState h2 { display: block; max-width: none; }
+@media (max-width: 48rem), (max-height: 36rem) {
+  body { height: auto; min-height: 100dvh; }
+  #description, #preview { overflow: visible; }
+}
+@media (max-width: 48rem) {
+  header { flex-wrap: wrap; gap: var(--space-xs); }
+  .company-fields { grid-template-columns: minmax(0, 1fr); }
+  #panes { display: block; }
+  #preview { padding: var(--space-md); }
+  #panes:not(.reading) #preview, #panes.reading #openings, #workspace:has(.reading) #criteria { display: none; }
+  #backToList { display: inline-flex; align-self: flex-start; }
+  #posting { margin-left: 0; }
+  #boardResults { overflow: visible; }
+  .listing small { grid-column: 1; grid-row: auto; }
+}

@@ -1,8 +1,5 @@
 "use strict";
 
-var $ = function (id) { return document.getElementById(id); };
-var Core = window.ReziCore;
-
 var PROFILE_FIELDS = [
   "fullName", "email", "phone", "location", "country", "currentCompany",
   "linkedin", "github", "portfolio", "yearsExperience", "expectedSalary",
@@ -135,17 +132,6 @@ function saveJob() {
 }
 
 function persistSavedJobs() { saveSoon({ savedJobs: savedJobs, activeJobId: activeJobId }); }
-
-var dateFormatter = typeof Intl !== "undefined" && Intl.DateTimeFormat
-  ? new Intl.DateTimeFormat(undefined, { dateStyle: "medium" })
-  : null;
-
-function fmtDate(v) {
-  if (v == null || v === "") return "";
-  var d = new Date(v);
-  if (isNaN(d.getTime())) return String(v);
-  return dateFormatter ? dateFormatter.format(d) : d.toLocaleDateString();
-}
 
 function trackedJob(job) {
   var active = findSavedJob(activeJobId);
@@ -426,7 +412,6 @@ function renderTracker() {
     confirmBtn.addEventListener("click", function () {
       savedJobs = savedJobs.filter(function (j) { return j.id !== job.id; });
       if (activeJobId === job.id) activeJobId = "";
-      renderBoardResults();
       persistSavedJobs();
       renderTracker();
       setStatus("Removed from Tracker.", "ok");
@@ -617,6 +602,7 @@ function fillJobFields(job) {
     $(map[k]).value = job[k] || "";
   });
   updateActiveJobBar();
+  updateJobExperience();
 }
 
 function refreshJob(silent) {
@@ -659,7 +645,7 @@ function setBusy(busy) {
   if (main) main.setAttribute("aria-busy", String(busy && !generationRequest));
   [
     "prepareApplicationBtn", "fillBtn", "testBtn", "extractProfileBtn",
-    "roleSearchBtn", "fetchBoardsBtn", "saveManualBtn", "useManualOnceBtn",
+    "roleSearchBtn", "saveManualBtn", "useManualOnceBtn",
     "rememberPageBtn", "importProfileBtn", "markAppliedBtn", "resumeFile"
   ].forEach(function (id) {
     var el = $(id);
@@ -707,10 +693,7 @@ function activateTab(tabId, focusTab) {
   if (target) {
     if (tabId === "tab-tracker") renderTracker();
     if (tabId === "tab-generate") openLatestForCurrentJob();
-    if (tabId === "tab-find") {
-      updateFilterLabel();
-      if (currentBoardJobs.length) renderBoardResults();
-    }
+    if (tabId === "tab-find") updateFilterLabel();
     revealTabInRail(target);
     if (focusTab) target.focus();
   }
@@ -818,19 +801,6 @@ function selectedSites() {
   });
 }
 
-var SEARCH_LEVELS = [
-  { id: "internship", elId: "searchLevelInternship" },
-  { id: "entry", elId: "searchLevelEntry" },
-  { id: "fresher", elId: "searchLevelFresher" }
-];
-
-function selectedLevels() {
-  return SEARCH_LEVELS.filter(function (lv) {
-    var el = $(lv.elId);
-    return el && el.checked;
-  }).map(function (lv) { return lv.id; });
-}
-
 function readSearchInput() {
   var phrases = Core.searchPhrases($("searchKeywordsInput").value);
   if (!phrases.length) {
@@ -845,6 +815,7 @@ function readSearchInput() {
   }
   return {
     phrases: phrases,
+    limit: experienceLimit(),
     location: $("searchLocationInput").value.trim(),
     recency: $("searchRecencySelect").value,
     levels: selectedLevels(),
@@ -919,18 +890,31 @@ function directSearchUrl(site, keywords, location, recency, levels) {
 
 function buildSearchLinks(input) {
   var links = [];
+  var places = Core.searchLocations(input.location);
+  var location = (places[0] || "").replace(/^"([^"]*)"$/, "$1");
+  // Native location fields take one place. Keep their links available in
+  // the single-location picker and use Google for combined searches.
+  var googleOnly = places.length > 1 || Core.locationKey(location) === "remote (global)";
   if (input.sites.length > 1) {
     links.push({
       label: "Google — all selected sites",
       url: googleSearchUrl(Core.googleJobQuery(input.sites, input.phrases, input.location, input.levels), input.recency)
     });
   }
-  input.sites.forEach(function (site) {
+  var early = Core.earlyCareerGroup(input.limit);
+  if (early && !input.levels.length) {
     links.push({
-      label: site.label + (site.kind === "google" ? " (via Google)" : ""),
-      url: site.kind === "google"
+      label: "Google — early-career keywords",
+      url: googleSearchUrl(Core.googleJobQuery(input.sites, input.phrases, input.location, []) + " " + early, input.recency)
+    });
+  }
+  input.sites.forEach(function (site) {
+    var google = googleOnly || site.kind === "google";
+    links.push({
+      label: site.label + (google ? " (via Google)" : ""),
+      url: google
         ? googleSearchUrl(Core.googleJobQuery([site], input.phrases, input.location, input.levels), input.recency)
-        : directSearchUrl(site, input.phrases.join(" "), input.location, input.recency, input.levels)
+        : directSearchUrl(site, input.phrases.join(" "), location, input.recency, input.levels)
     });
   });
   return links;
@@ -950,9 +934,24 @@ function appendSearchLink(list, label, url) {
 
 function clearSearchResults() {
   $("searchResults").replaceChildren();
+  $("locationLinks").replaceChildren();
+  $("locationSearches").hidden = true;
   $("individualSearchLinks").replaceChildren();
   $("individualSearches").hidden = true;
 }
+
+function renderLocationLinks() {
+  var input = readSearchInput();
+  var list = $("locationLinks");
+  list.replaceChildren();
+  if (!input || !$("singleLocation").value) return;
+  input.location = $("singleLocation").value;
+  buildSearchLinks(input).forEach(function (link) {
+    appendSearchLink(list, link.label, link.url);
+  });
+}
+
+$("singleLocation").addEventListener("change", renderLocationLinks);
 
 function renderSearchResults() {
   var input = readSearchInput();
@@ -964,6 +963,18 @@ function renderSearchResults() {
   links.forEach(function (link) {
     appendSearchLink($("searchResults"), link.label + suffix, link.url);
   });
+  var places = Core.searchLocations(input.location);
+  if (places.length > 1) {
+    var select = $("singleLocation");
+    var previous = select.value;
+    select.replaceChildren();
+    places.forEach(function (place) {
+      select.add(new Option(place, place));
+    });
+    if (places.includes(previous)) select.value = previous;
+    $("locationSearches").hidden = false;
+    renderLocationLinks();
+  }
   if (input.phrases.length > 1) {
     $("individualSearches").hidden = false;
     input.phrases.forEach(function (phrase) {
@@ -972,8 +983,41 @@ function renderSearchResults() {
     });
   }
   var count = links.length + (input.phrases.length > 1 ? input.phrases.length : 0);
-  setStatus(count + (count === 1 ? " search" : " searches") + " ready below — open one, then capture the posting in the Job tab.", "ok");
+  setStatus(places.length > 1 ? "Google searches ready for any of " + places.length + " locations."
+    : count + (count === 1 ? " search" : " searches") + " ready below — open one, then capture the posting in the Job tab.", "ok");
 }
+
+function refreshLocationChoices() {
+  var keys = Core.searchLocations($("searchLocationInput").value).map(Core.locationKey);
+  $("chooseLocations").textContent = keys.length ? "Choose · " + keys.length : "Choose";
+  $("locationChoices").querySelectorAll("button").forEach(function (button) {
+    button.setAttribute("aria-pressed", String(keys.includes(Core.locationKey(button.textContent))));
+  });
+}
+
+function setLocations(places) {
+  var input = $("searchLocationInput");
+  input.value = places.join(", ");
+  input.dispatchEvent(new Event("input"));
+}
+
+["Delhi", "Mumbai", "Pune", "Bangalore", "Remote", "Remote (Global)"].forEach(function (place) {
+  var button = panelEl("button", "", place);
+  button.type = "button";
+  button.addEventListener("click", function () {
+    var places = Core.searchLocations($("searchLocationInput").value);
+    var index = places.map(Core.locationKey).indexOf(Core.locationKey(place));
+    if (index < 0) places.push(place);
+    else places.splice(index, 1);
+    setLocations(places);
+  });
+  $("locationChoices").appendChild(button);
+});
+$("chooseLocations").addEventListener("click", function () {
+  $("locationOptions").hidden = !$("locationOptions").hidden;
+  this.setAttribute("aria-expanded", String(!$("locationOptions").hidden));
+});
+$("clearLocations").addEventListener("click", function () { setLocations([]); });
 
 function refreshSuggestionChips() {
   var active = new Set(Core.searchPhrases($("searchKeywordsInput").value).map(Core.searchPhraseKey));
@@ -1000,7 +1044,7 @@ function toggleSearchPhrase(phrase, btn) {
   } else {
     phrases.push(/[,;]/.test(phrase) ? '"' + phrase.replace(/"/g, "") + '"' : phrase);
     if (btn && btn.getAttribute("data-role") === "true" && lastRoleSearch.location && !$("searchLocationInput").value.trim()) {
-      $("searchLocationInput").value = lastRoleSearch.location;
+      $("searchLocationInput").value = Core.locationFromSuggestion(lastRoleSearch.location);
     }
   }
   input.value = phrases.join(", ");
@@ -1049,9 +1093,8 @@ function renderRoleSuggestions(suggested) {
   refreshSuggestionChips();
   var note = $("roleSearchNote");
   if (note) {
-    note.textContent = lastRoleSearch.location
-      ? "Location from your resume: " + lastRoleSearch.location + " (used when you select a role and Location is blank). Click roles and keywords to select several at once; click again to remove. Suggestions are saved locally and restored next time."
-      : "Click roles and keywords to select several at once; click again to remove. Suggestions are saved locally and restored next time.";
+    note.textContent = "Select several phrases. Select again to remove." +
+      (lastRoleSearch.location ? " Suggested location: " + lastRoleSearch.location : "");
   }
   saveSoon({ roleSearch: lastRoleSearch });
 }
@@ -1074,7 +1117,7 @@ $("roleSearchBtn").addEventListener("click", function () {
       }
       renderRoleSuggestions(suggested);
       if (suggested.location && !$("searchLocationInput").value.trim()) {
-        $("searchLocationInput").value = suggested.location;
+        $("searchLocationInput").value = Core.locationFromSuggestion(suggested.location);
         saveJobSearch();
       }
       setStatus("Suggestions ready below, from your resume text. Click to select one or more roles/keywords — search links rebuild as you pick.", "ok");
@@ -1091,182 +1134,48 @@ $("copyQueryBtn").addEventListener("click", function () {
   var query = Core.googleJobQuery(input.sites, input.phrases, input.location, input.levels);
   navigator.clipboard.writeText(query)
     .then(function () { setStatus("Google query copied — paste it into Google.", "ok"); })
-    .catch(function () { setStatus("Clipboard blocked — press Search jobs and copy the Google link instead.", "error"); });
+    .catch(function () { setStatus("Clipboard blocked — press Search job sites and copy the Google link instead.", "error"); });
 });
 
-// Live company boards: public Greenhouse/Lever/Ashby APIs. "Auto" tries each
-// board type per slug until one returns that provider's JSON shape.
-var currentBoardJobs = [];
-var boardTypeCache = Object.create(null);
-var filterTimer;
-
-function renderBoardResults() {
-  var list = $("boardResults");
-  if (!list) return;
-  list.replaceChildren();
-  var trackedUrls = new Set(savedJobs.map(function (job) { return Core.normalizeJobUrl(job.url); }));
-  var withoutUrl = savedJobs.filter(function (job) { return !job.url; });
-  function isTracked(job) {
-    if (job.url && trackedUrls.has(Core.normalizeJobUrl(job.url))) return true;
-    var candidates = job.url ? withoutUrl : savedJobs;
-    return candidates.some(function (record) { return Core.sameSavedJob(record, job); });
-  }
-  var matches = Core.filterBoardJobs(currentBoardJobs, $("searchKeywordsInput").value,
-    $("searchLocationInput").value, selectedLevels());
-  if ($("boardRemote").checked) {
-    matches = matches.filter(function (job) {
-      return /\bremote\b/i.test(job.workType || job.location || "");
-    });
-  }
-  if ($("boardNew").checked) {
-    matches = matches.filter(function (job) { return !isTracked(job); });
-  }
-  $("boardFilters").hidden = !currentBoardJobs.length;
-  $("boardCount").textContent = matches.length
-    ? "Showing " + Math.min(100, matches.length) + " of " + matches.length + " matches"
-    : "No matches. Try clearing a filter.";
-  matches.slice(0, 100).forEach(function (job) {
-    var li = document.createElement("li");
-    var card = panelEl("div", "tracker-card");
-    if (/^https?:\/\//i.test(job.url || "")) {
-      var a = panelEl("a", "tracker-title", job.title || "(untitled)");
-      a.href = job.url;
-      a.target = "_blank";
-      a.rel = "noopener noreferrer";
-      card.appendChild(a);
-    } else {
-      card.appendChild(panelEl("p", "tracker-title", job.title || "(untitled)"));
-    }
-    var meta = [
-      job.company, job.location, job.workType, job.employmentType, job.salary,
-      job.datePosted ? "posted " + fmtDate(job.datePosted) : "",
-      "via " + job.source + (job.boardToken ? " · " + job.boardToken : "")
-    ].filter(Boolean).join(" · ");
-    card.appendChild(panelEl("p", "tracker-meta", meta));
-    var acts = panelEl("div", "actions");
-    var loadBtn = panelEl("button", "btn-secondary tracker-out", "Load in Job tab");
-    loadBtn.type = "button";
-    loadBtn.addEventListener("click", function () {
-      fillJobFields(job);
-      saveJob();
-      userActivateTab("tab-job", false);
-      setStatus("Loaded “" + (job.title || "job") + "” — review it, then Save to Tracker or generate.", "ok");
-    });
-    acts.appendChild(loadBtn);
-    var saved = isTracked(job);
-    var saveBtn = panelEl("button", "btn-secondary tracker-out", saved ? "Saved ✓" : "Save to Tracker");
-    saveBtn.type = "button";
-    saveBtn.disabled = saved;
-    saveBtn.addEventListener("click", function () {
-      var res = Core.upsertSavedJob(savedJobs, job, Date.now());
-      savedJobs = res.jobs;
-      activeJobId = res.job.id;
-      persistSavedJobs();
-      renderTracker();
-      renderBoardResults();
-      setStatus("Saved to Tracker.", "ok");
-    });
-    acts.appendChild(saveBtn);
-    card.appendChild(acts);
-    li.appendChild(card);
-    list.appendChild(li);
-  });
+function updateJobExperience() {
+  var box = $("jobExperience");
+  var job = gatherJob();
+  box.hidden = !(job.description.trim() || job.title);
+  box.replaceChildren();
+  if (!box.hidden) box.appendChild(experienceNote(Core.experienceRequirements(job), experienceLimit()));
 }
 
-$("boardRemote").addEventListener("change", renderBoardResults);
-$("boardNew").addEventListener("change", renderBoardResults);
-
-function fetchBoardJobs(type, token) {
-  var url = Core.boardApiUrl(type, token);
-  var controller = new AbortController();
-  var timer = setTimeout(function () { controller.abort(); }, 15000);
-  return fetch(url, { signal: controller.signal })
-    .then(function (resp) {
-      clearTimeout(timer);
-      if (!resp.ok) throw new Error("HTTP " + resp.status);
-      return resp.json();
-    })
-    .catch(function (e) { clearTimeout(timer); throw e; })
-    .then(function (json) {
-      var jobs = Core.normalizeBoardJobs(type, json, token);
-      if (jobs == null) throw new Error("not a " + type + " board shape");
-      return jobs;
-    });
+function updateExperienceControls() {
+  updateCustomLimit();
+  updateJobExperience();
 }
 
-$("fetchBoardsBtn").addEventListener("click", function () {
-  var tokens = Core.parseBoardTokens($("boardTokensInput").value);
-  if (!tokens.length) {
-    setStatus("Enter at least one company board name, e.g. stripe, figma.", "error");
-    $("boardTokensInput").focus();
-    return;
-  }
-  var type = $("boardTypeSelect").value;
-  var boardInput = $("boardTokensInput").value;
-  setBusy(true);
-  $("boardErrors").textContent = "";
-  setStatus("Fetching live listings from " + tokens.length + " board(s)…");
-  var attempts = tokens.map(function (token) {
-    var cached = boardTypeCache[token];
-    var types = type === "auto"
-      ? (cached ? [cached].concat(["greenhouse", "lever", "ashby"].filter(function (x) { return x !== cached; })) : ["greenhouse", "lever", "ashby"])
-      : [type];
-    var chain = Promise.reject(new Error("no board found"));
-    types.forEach(function (t) {
-      chain = chain.catch(function () {
-        return fetchBoardJobs(t, token).then(function (jobs) {
-          boardTypeCache[token] = t;
-          return jobs;
-        });
-      });
-    });
-    return chain.then(function (jobs) {
-      return { token: token, jobs: jobs, error: null };
-    }).catch(function (e) {
-      return { token: token, jobs: [], error: e && e.message ? e.message : String(e) };
-    });
-  });
-  Promise.all(attempts).then(function (results) {
-    if (boardInput !== $("boardTokensInput").value || type !== $("boardTypeSelect").value) {
-      setStatus("Boards changed. Fetch again to load the new selection.");
-      return;
-    }
-    var all = [];
-    var failed = [];
-    results.forEach(function (r) {
-      if (r.error) failed.push(r.token + " (" + r.error + ")");
-      all = all.concat(r.jobs);
-    });
-    currentBoardJobs = all;
-    renderBoardResults();
-    if (failed.length) {
-      $("boardErrors").textContent = "Could not load: " + failed.join(", ") +
-        ". Check the board name/type — the slug is the part after the site's board URL (e.g. boards.greenhouse.io/<slug>).";
-    }
-    setStatus(all.length ? "Loaded " + all.length + " openings. Adjust filters to narrow the list."
-      : "No openings returned for these boards.", all.length ? "ok" : "");
-  }).catch(function (e) {
-    setStatus("Board fetch failed: " + e.message, "error");
-  }).finally(function () { setBusy(false); });
+$("experienceLimit").addEventListener("change", updateExperienceControls);
+$("customLimit").addEventListener("input", updateExperienceControls);
+["jobTitleInput", "jobDescArea"].forEach(function (id) {
+  $(id).addEventListener("input", updateJobExperience);
 });
 
-function gatherJobSearch() {
-  return {
-    phraseList: true,
-    keywords: $("searchKeywordsInput").value,
-    location: $("searchLocationInput").value,
-    recency: $("searchRecencySelect").value,
-    levels: selectedLevels(),
-    sites: selectedSites().map(function (s) { return s.id; }),
-    boards: $("boardTokensInput").value,
-    boardType: $("boardTypeSelect").value
-  };
-}
+$("openBoardBtn").addEventListener("click", async function () {
+  var url = chrome.runtime.getURL("jobs.html");
+  try {
+    var tabs = await chrome.runtime.getContexts({ contextTypes: ["TAB"], documentUrls: [url] });
+    var current = await chrome.windows.getCurrent();
+    var existing = tabs.find(function (tab) { return tab.windowId === current.id; });
+    if (existing) await chrome.tabs.update(existing.tabId, { active: true });
+    else await chrome.tabs.create({ url: url });
+  } catch (error) {
+    setStatus("Could not open the job board. " + error.message, "error");
+  }
+});
 
 function updateFilterLabel() {
+  refreshLocationChoices();
   var count = selectedSites().length;
   var levels = selectedLevels().length;
+  var limit = experienceLimit();
   $("searchFiltersLabel").textContent = "Filters · " + count + (count === 1 ? " site" : " sites") +
+    (limit == null ? "" : " · " + limit + " yr max") +
     (levels ? " · " + levels + (levels === 1 ? " level" : " levels") : "");
 }
 
@@ -1277,22 +1186,14 @@ function saveJobSearch(event) {
     if ($("searchKeywordsInput").value.trim() && selectedSites().length) renderSearchResults();
     else clearSearchResults();
   }
-  if (event && (event.target === $("boardTokensInput") || event.target === $("boardTypeSelect"))) {
-    currentBoardJobs = [];
-    $("boardErrors").textContent = "";
-    renderBoardResults();
-  } else if (currentBoardJobs.length) {
-    clearTimeout(filterTimer);
-    filterTimer = setTimeout(renderBoardResults, 200);
-  }
-  if (typeof chrome !== "undefined" && chrome.storage && chrome.storage.local) {
-    saveSoon({ jobSearch: gatherJobSearch() });
-  }
+  saveSearch({
+    recency: $("searchRecencySelect").value,
+    sites: selectedSites().map(function (site) { return site.id; })
+  });
 }
 
-["searchKeywordsInput", "searchLocationInput", "searchRecencySelect", "boardTokensInput", "boardTypeSelect"].forEach(function (id) {
+["experienceLimit", "customLimit", "searchKeywordsInput", "searchLocationInput", "searchRecencySelect"].forEach(function (id) {
   $(id).addEventListener("input", saveJobSearch);
-  $(id).addEventListener("change", saveJobSearch);
 });
 SEARCH_SITES.forEach(function (site) {
   var el = $(site.elId);
@@ -1626,7 +1527,7 @@ async function storeOutput(kind, text, job) {
     var score = Core.parseMatchScore(text);
     if (score != null) updated.score = score;
   }
-  var trackerControls = [$("panel-tracker"), $("panel-job"), $("boardResults")];
+  var trackerControls = [$("panel-tracker"), $("panel-job")];
   trackerControls.forEach(function (element) { element.inert = true; });
   try {
     await chrome.storage.local.set({ savedJobs: appended.jobs });
@@ -2099,13 +2000,6 @@ function unansweredUnits(units, answers, profile, suggestions) {
     if (!seen[u.id]) { seen[u.id] = true; missing.push(u); }
   });
   return { units: missing, notes: notes };
-}
-
-function panelEl(tag, cls, text) {
-  var el = document.createElement(tag);
-  if (cls) el.className = cls;
-  if (text != null) el.textContent = text;
-  return el;
 }
 
 // Ask the user, in the panel, every question the AI/profile/saved answers
@@ -3193,7 +3087,6 @@ if ($("importProfileBtn") && $("importProfileFile")) {
         savedJobs = backup.savedJobs;
         activeJobId = backup.activeJobId;
         renderTracker();
-        renderBoardResults();
       }
       setStatus("Restored backup from " + file.name + ".", "ok");
     }).catch(function (err) {
@@ -3239,6 +3132,28 @@ $("resumeArea").addEventListener("input", saveResume);
 if (chrome.storage && chrome.storage.onChanged) {
   chrome.storage.onChanged.addListener(function (changes, area) {
     if (area !== "local") return;
+    if (changes.jobSearch && changes.jobSearch.newValue && changes.jobSearch.newValue.writer !== searchWriter) {
+      restoreSearch(changes.jobSearch.newValue);
+      refreshSuggestionChips();
+      updateExperienceControls();
+      updateFilterLabel();
+      if ($("searchResults").children.length) {
+        if ($("searchKeywordsInput").value.trim() && selectedSites().length) renderSearchResults();
+        else clearSearchResults();
+      }
+    }
+    if (changes.boardSave && changes.savedJobs) {
+      savedJobs = changes.savedJobs.newValue;
+      updateActiveJobBar();
+      renderTracker();
+    }
+    if (changes.boardLoad) {
+      hasJobDraft = true;
+      if (changes.jobDraft) fillJobFields(changes.jobDraft.newValue);
+      activateTab("tab-job", false);
+      window.scrollTo(0, 0);
+      setStatus("Job loaded from the board.", "ok");
+    }
     if (changes.answers) renderSavedAnswers(changes.answers.newValue || {});
     if (!changes.latestCapturedJob || hasJobDraft) return;
     var incoming = changes.latestCapturedJob.newValue;
@@ -3286,11 +3201,7 @@ if (chrome.storage && chrome.storage.local) {
     var suggestions = stored.roleSearch && Core.normalizeRoleSearch(stored.roleSearch);
     if (stored.jobSearch) {
       var savedSearch = stored.jobSearch;
-      if (typeof savedSearch.keywords === "string") {
-        $("searchKeywordsInput").value = savedSearch.phraseList ? savedSearch.keywords
-          : Core.restoreSearchPhrases(savedSearch.keywords, suggestions);
-      }
-      if (savedSearch.location) $("searchLocationInput").value = savedSearch.location;
+      restoreSearch(savedSearch, suggestions);
       if (["any", "day", "3days", "week", "month"].indexOf(savedSearch.recency) >= 0) {
         $("searchRecencySelect").value = savedSearch.recency;
       }
@@ -3300,18 +3211,9 @@ if (chrome.storage && chrome.storage.local) {
           if (el) el.checked = savedSearch.sites.indexOf(site.id) >= 0;
         });
       }
-      if (Array.isArray(savedSearch.levels)) {
-        SEARCH_LEVELS.forEach(function (lv) {
-          var el = $(lv.elId);
-          if (el) el.checked = savedSearch.levels.indexOf(lv.id) >= 0;
-        });
-      }
-      if (savedSearch.boards) $("boardTokensInput").value = savedSearch.boards;
-      if (["auto", "greenhouse", "lever", "ashby"].indexOf(savedSearch.boardType) >= 0) {
-        $("boardTypeSelect").value = savedSearch.boardType;
-      }
     }
     updateFilterLabel();
+    updateExperienceControls();
     if (suggestions) renderRoleSuggestions(suggestions);
     if (Array.isArray(stored.savedJobs)) {
       savedJobs = stored.savedJobs.filter(function (j) { return j && typeof j === "object"; })

@@ -256,6 +256,25 @@ assert.strictEqual(Core.restoreSearchPhrases("Software Engineer II", previousSug
 assert.strictEqual(Core.restoreSearchPhrases('"Software Engineer C++"', previousSuggestions), '"Software Engineer C++"');
 assert.strictEqual(Core.restoreSearchPhrases("Full Stack Engineer", null), "Full Stack Engineer");
 
+// Locations are alternatives independent of the role, site and level groups.
+const places = "Delhi, Mumbai, Pune, Bangalore, Remote, Remote (Global)";
+assert.deepStrictEqual(Core.searchLocations(' , Delhi; delhi, "New York, NY", Pune, Bengaluru, Bangalore, '),
+  ["Delhi", '"New York, NY"', "Pune", "Bengaluru"]);
+assert.strictEqual(Core.googleJobQuery(leverSites, titles, places, ["internship"]),
+  "site:jobs.lever.co " + titleGroup +
+  ' (Delhi OR Mumbai OR Pune OR Bangalore OR Bengaluru OR Remote OR "work from anywhere") (internship OR intern)');
+assert.strictEqual(Core.googleJobQuery(leverSites, ["Developer"], "New Delhi, Mumbai, Pune"),
+  'site:jobs.lever.co "Developer" ("New Delhi" OR Mumbai OR Pune)');
+assert.strictEqual(Core.googleJobQuery(leverSites, ["Developer"], "Bengaluru"),
+  'site:jobs.lever.co "Developer" (Bangalore OR Bengaluru)');
+assert.strictEqual(Core.googleJobQuery(leverSites, ["Developer"], Core.locationFromSuggestion("Pune, India")),
+  'site:jobs.lever.co "Developer" "Pune, India"');
+assert.strictEqual(Core.googleJobQuery(leverSites, ["Developer"], " , ; "), 'site:jobs.lever.co "Developer"');
+const worldwide = Core.googleJobQuery(leverSites, ["Developer"], "Remote (Global)");
+assert.match(worldwide, /"remote worldwide"/);
+assert.match(worldwide, /"work from anywhere"/);
+assert.doesNotMatch(worldwide, /\bOR Remote OR\b|Remote \(Global\)/);
+
 // Per-provider settings: each provider keeps its own key/model/base URL, and
 // the legacy flat settings migrate into their provider's slot only.
 assert.deepStrictEqual(
@@ -605,8 +624,101 @@ assert.strictEqual(Core.filterBoardJobs(mixed, "", "").length, 3);
 assert.strictEqual(Core.filterBoardJobs(mixed, "react", "").length, 2);
 assert.strictEqual(Core.filterBoardJobs(mixed, "react", "india").length, 1);
 assert.strictEqual(Core.filterBoardJobs(mixed, "react", "remote").length, 1);
+const byPlace = [
+  { location: "Bengaluru, Karnataka" }, { location: "Mumbai" },
+  { location: "US only", workType: "Remote" }, { location: "Worldwide", workType: "Remote" },
+  { location: "New York" }, { location: "New Delhi" }
+];
+assert.deepStrictEqual(Core.filterBoardJobs(byPlace, "", "Pune, Bangalore, Mumbai"), byPlace.slice(0, 2));
+assert.deepStrictEqual(Core.filterBoardJobs(byPlace, "", "Remote (Global)"), [byPlace[3]]);
+assert.deepStrictEqual(Core.filterBoardJobs(byPlace, "", "New Delhi, Remote"), [byPlace[2], byPlace[3], byPlace[5]]);
 const rankedPosts = [{ title: "Engineer", description: "C++" }, { title: "C++ developer" }, { title: "Accountant" }];
 assert.deepStrictEqual(Core.filterBoardJobs(rankedPosts, '"C++"', ""), [rankedPosts[1], rankedPosts[0]]);
+assert.deepStrictEqual(Core.filterBoardJobs(rankedPosts, "C++", "", [], true), [rankedPosts[1]]);
+assert.deepStrictEqual(Core.filterBoardJobs(mixed, "React Developer, Designer", "", [], true), [mixed[0], mixed[3]]);
+assert.deepStrictEqual(Core.filterBoardJobs(mixed, "React Developer", "India", [], true), []);
+assert.deepStrictEqual(Core.filterBoardJobs([{ title: "JavaScript Developer" }], "Java", "", [], true), []);
+
+// Directory lookup stays local, and each button maps to a usable board token.
+const companies = Core.searchBoardDirectory("", "auto");
+assert.strictEqual(new Set(companies.map(c => c.token)).size, companies.length);
+companies.forEach(c => assert.ok(Core.boardApiUrl(c.type, c.token)));
+assert.deepStrictEqual(Core.searchBoardDirectory("  MEES ", "auto"), [{ name: "Meesho", type: "lever", token: "meesho" }]);
+assert.deepStrictEqual(Core.searchBoardDirectory("mees", "ashby"), []);
+assert.ok(Core.searchBoardDirectory("ashby").some(c => c.token === "notion"));
+assert.strictEqual(Core.earlyCareerGroup(null), "");
+assert.strictEqual(Core.earlyCareerGroup(4), "");
+assert.match(Core.earlyCareerGroup(0), /"no experience"/);
+assert.match(Core.earlyCareerGroup(2), /"0-2 years"/);
+assert.doesNotMatch(Core.earlyCareerGroup(2), /0-3/);
+
+// The threshold is a ceiling on the required minimum, including its endpoint.
+function yearsFor(description) { return Core.experienceRequirements({ description }); }
+function fitFor(description, limit = 2) { return Core.experienceFit(yearsFor(description), limit); }
+assert.strictEqual(fitFor("2–4 years of relevant experience"), "within");
+assert.strictEqual(fitFor("2–4 years of relevant experience", 1), "above");
+assert.strictEqual(fitFor("Experience: 0 to 2 yrs", 0), "within");
+assert.strictEqual(fitFor("Fresh graduates are welcome", 0), "within");
+assert.strictEqual(fitFor("No prior experience required", 0), "within");
+assert.strictEqual(fitFor("1+ years working with Java", 0), "above");
+assert.strictEqual(fitFor("3+ years of professional experience", 3), "within");
+assert.strictEqual(fitFor("3+ years of professional experience"), "above");
+assert.strictEqual(fitFor("You have 5+ years of hands-on experience"), "above");
+assert.strictEqual(fitFor("Looking for 5 years of experience with Python"), "above");
+assert.strictEqual(fitFor("5 years of experience required, React preferred"), "above");
+assert.strictEqual(fitFor("3-6 years of relevant experience, preferably in finance"), "above");
+assert.strictEqual(fitFor("Preferably 3 years of experience in finance"), "stretch");
+assert.strictEqual(fitFor("At least three years' experience"), "above");
+assert.strictEqual(fitFor("5+ years shipping production software"), "above");
+assert.strictEqual(fitFor("5 YOE"), "above");
+assert.strictEqual(fitFor("1.5 years of experience", 1), "above");
+assert.strictEqual(fitFor("3 years required", null), "listed");
+assert.strictEqual(fitFor("2 years required, 5 years preferred"), "stretch");
+assert.strictEqual(fitFor("3 years of experience is a plus"), "stretch");
+assert.strictEqual(fitFor("Preferred qualifications:\n5 years of experience\nRequired:\n1 year of experience"), "stretch");
+assert.strictEqual(fitFor("5 years required and 2 years preferred"), "above");
+assert.strictEqual(fitFor("5+ years of experience, including 1 year leading or managing engineers"), "above");
+assert.strictEqual(fitFor("1 year of experience; 3 years with SQL"), "above");
+assert.strictEqual(fitFor("Bachelor's and 5 years of experience or a Master's and 3 years of experience"), "unknown");
+assert.strictEqual(Core.experienceRequirements({ title: "Engineer (3+ years)" }).required.minimum, 3);
+assert.match(yearsFor("Build software. 5 years required.").required.evidence, /5 years required/);
+for (const text of ["", "Senior engineer", "Entry level engineer", "Graduated in 2025", "18 years of age",
+  "4 year degree", "We have 20 years of experience.", "For over 10 years we have been building apps.",
+  "Sabbatical after 5 years of service", "We launched 3 years ago."]) {
+  assert.strictEqual(fitFor(text), "unknown", text);
+}
+const filters = { hideAbove: true, includeUnknown: true, includeStretch: true };
+assert.ok(!Core.includeExperience("above", filters));
+assert.ok(Core.includeExperience("within", filters));
+assert.ok(Core.includeExperience("unknown", filters));
+assert.ok(Core.includeExperience("stretch", filters));
+assert.ok(Core.includeExperience("above", { ...filters, hideAbove: false }));
+assert.ok(!Core.includeExperience("unknown", { ...filters, includeUnknown: false }));
+assert.ok(!Core.includeExperience("stretch", { ...filters, includeStretch: false }));
+
+// Qualifications are often outside Lever's description or in encoded HTML.
+const leverLists = Core.normalizeBoardJobs("lever", [{
+  text: "Engineer", descriptionPlain: "Join the team.", additionalPlain: "Remote.",
+  lists: [{ text: "Requirements", content: "<li>2 years of experience</li>" },
+    { text: "Preferred qualifications", content: "<li>5+ years in fintech</li>" }]
+}], "acme")[0];
+assert.strictEqual(fitFor(leverLists.description), "stretch");
+assert.match(leverLists.description, /Remote\./);
+const encoded = Core.normalizeBoardJobs("greenhouse", { jobs: [{
+  title: "Engineer", content: "&lt;h3&gt;Minimum qualifications&lt;/h3&gt;&lt;li&gt;3&amp;ndash;5 years of experience&lt;/li&gt;"
+}] }, "acme")[0];
+assert.strictEqual(Core.experienceRequirements(encoded).required.minimum, 3);
+assert.strictEqual(fitFor(Core.normalizeBoardJobs("ashby", { jobs: [{
+  title: "Engineer", descriptionHtml: "<h3>Nice to have</h3><p>4 years of experience</p>"
+}] }, "acme")[0].description), "stretch");
+
+// Board pagination preserves ranking and makes matches beyond 100 reachable.
+const openings = Array.from({ length: 103 }, (_, i) => i);
+assert.deepStrictEqual(Core.boardPage([], 4), { page: 1, pages: 0, start: 0, jobs: [] });
+assert.deepStrictEqual(Core.boardPage(openings, 0).jobs, [0, 1, 2, 3, 4, 5]);
+assert.deepStrictEqual(Core.boardPage(openings, 2).jobs, [6, 7, 8, 9, 10, 11]);
+assert.deepStrictEqual(Core.boardPage(openings, 99), { page: 18, pages: 18, start: 102, jobs: [102] });
+assert.strictEqual(Core.boardPage(openings.slice(0, 6), 2).page, 1);
 
 // Experience levels: each level ORs its wordings; several levels union.
 const levelJobs = [

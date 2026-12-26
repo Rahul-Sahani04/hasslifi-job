@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Job board · Hasslifi Job</title>
+    <link rel="stylesheet" href="sidepanel.css" />
+    <link rel="stylesheet" href="jobs.css" />
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to jobs</a>
+    <header>
+      <div class="brand"><span class="brand-mark" aria-hidden="true">H</span> Hasslifi Job</div>
+      <h1>Job board</h1>
+      <button type="button" id="editCompanies" class="btn-secondary" hidden>Companies</button>
+      <button type="button" id="refreshBoards" class="btn-primary" hidden>Refresh jobs</button>
+    </header>
+    <main id="main" tabindex="-1">
+      <section id="companyPicker" aria-labelledby="companyHeading">
+        <h2 id="companyHeading">Choose companies</h2>
+        <p id="companyCount" role="status"></p>
+        <div class="company-fields">
+          <label for="companySearch">Search by company or board type
+            <input id="companySearch" type="search" autocomplete="off" placeholder="e.g. Meesho or Lever" />
+          </label>
+          <label for="boardTokensInput">Company names or board URLs
+            <textarea id="boardTokensInput" name="boardTokens" rows="1" placeholder="e.g. stripe, figma, notion"></textarea>
+          </label>
+          <label for="boardTypeSelect">Board type
+            <select id="boardTypeSelect" name="boardType">
+              <option value="auto" selected>Auto-detect</option>
+              <option value="greenhouse">Greenhouse</option>
+              <option value="lever">Lever</option>
+              <option value="ashby">Ashby</option>
+            </select>
+          </label>
+        </div>
+        <div id="companyChoices"></div>
+        <div class="actions">
+          <button type="button" class="btn-secondary" id="cancelCompanies" hidden>Cancel</button>
+          <button type="button" class="btn-primary" id="fetchBoardsBtn">Fetch live listings</button>
+        </div>
+      </section>
+      <p class="msg" id="boardStatus" role="status"></p>
+      <p class="msg error" id="boardErrors" role="alert"></p>
+      <div id="workspace" hidden>
+        <section id="criteria" aria-label="Filter openings">
+          <label for="searchKeywordsInput">Roles or keywords
+            <input id="searchKeywordsInput" name="searchKeywords" autocomplete="off" spellcheck="false" aria-describedby="searchKeywordsHint" placeholder="Software Engineer, Web Developer" />
+          </label>
+          <p class="hint" id="searchKeywordsHint" hidden>Separate alternative titles with commas.</p>
+          <label for="searchLocationInput">Locations (optional)
+            <input id="searchLocationInput" name="searchLocation" autocomplete="off" placeholder="Delhi, Pune, Remote" />
+          </label>
+          <label for="experienceLimit">Maximum required experience
+            <select id="experienceLimit">
+              <option value="">Any experience</option>
+              <option value="0">Fresher · 0 years</option>
+              <option value="1">0–1 year</option>
+              <option value="2">0–2 years</option>
+              <option value="3">0–3 years</option>
+              <option value="custom">Custom limit</option>
+            </select>
+          </label>
+          <label id="customLimitLabel" for="customLimit" hidden>Maximum years
+            <input id="customLimit" type="number" min="0" max="60" step="0.5" value="4" aria-describedby="customLimitError" />
+          </label>
+          <p class="hint" id="customLimitError" role="status" hidden>Enter 0–60 years in half-year steps to apply the limit.</p>
+          <button id="filterButton" class="btn-secondary" type="button" popovertarget="filters">Filters</button>
+          <div id="filters" popover>
+            <h2>Filters</h2>
+            <div class="checks">
+              <label class="check"><input type="checkbox" id="titlesOnly" /> Match titles only</label>
+              <label class="check"><input type="checkbox" id="boardRemote" /> Remote only</label>
+              <label class="check"><input type="checkbox" id="boardNew" /> Hide tracked jobs</label>
+            </div>
+            <fieldset class="sites">
+              <legend>Experience level</legend>
+              <div class="checks">
+                <label class="check"><input type="checkbox" id="searchLevelInternship" name="searchLevels" value="internship" /> Internship</label>
+                <label class="check"><input type="checkbox" id="searchLevelEntry" name="searchLevels" value="entry" /> Entry level</label>
+                <label class="check"><input type="checkbox" id="searchLevelFresher" name="searchLevels" value="fresher" /> Fresher</label>
+              </div>
+              <p class="hint">Leave all unchecked for any level.</p>
+            </fieldset>
+            <fieldset class="sites" id="experienceFilters" hidden>
+              <legend>Experience in live listings</legend>
+              <label class="check"><input type="checkbox" id="hideAbove" checked /> Hide higher minimums</label>
+              <label class="check"><input type="checkbox" id="includeUnknown" checked /> Include unclear minimums</label>
+              <label class="check"><input type="checkbox" id="includeStretch" checked /> Include stretches (more years preferred)</label>
+            </fieldset>
+            <button type="button" class="btn-primary" popovertarget="filters" popovertargetaction="hide">Done</button>
+          </div>
+        </section>
+        <div id="panes">
+          <section id="openings" aria-label="Matching openings">
+            <div class="section-top">
+              <p id="boardCount" role="status"></p>
+              <button id="clearFilters" class="btn-link" type="button">Clear filters</button>
+            </div>
+            <ul id="boardResults" aria-label="Job listings"></ul>
+            <nav id="paging" aria-label="Result pages">
+              <button type="button" class="btn-secondary" id="previousPage">Previous</button>
+              <span id="pageNumber"></span>
+              <button type="button" class="btn-secondary" id="nextPage">Next</button>
+            </nav>
+          </section>
+          <article id="preview" aria-labelledby="previewTitle" hidden>
+            <button id="backToList" type="button" class="btn-link">← All results</button>
+            <p id="previewCompany"></p>
+            <h2 id="previewTitle" tabindex="-1"></h2>
+            <p id="previewMeta"></p>
+            <div id="previewFit"></div>
+            <div class="actions">
+              <button type="button" id="saveListing" class="btn-primary">Save to Tracker</button>
+              <button type="button" id="loadListing" class="btn-secondary">Load in Job tab</button>
+              <a id="posting" target="_blank" rel="noopener noreferrer">Open posting ↗</a>
+            </div>
+            <section id="description" tabindex="0" aria-label="Job description"></section>
+          </article>
+          <div id="emptyState" hidden>
+            <h2>No matching openings</h2>
+            <p>Try fewer filters or choose other companies.</p>
+          </div>
+        </div>
+      </div>
+    </main>
+    <script src="lib/core.js"></script>
+    <script src="find.js"></script>
+    <script src="jobs.js"></script>
+  </body>
+</html>

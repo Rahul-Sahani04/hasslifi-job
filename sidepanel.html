@@ -72,34 +72,61 @@
       </section>
 
       <section role="tabpanel" id="panel-find" class="panel" aria-labelledby="tab-find" tabindex="0" hidden>
-        <h2>Find jobs</h2>
-        <p class="hint">Ask your provider for search terms based on your resume and profile, or enter your own.</p>
-        <button id="roleSearchBtn" class="btn-secondary" type="button">Suggest roles &amp; keywords</button>
-        <div id="roleSearchResults" hidden>
-          <h3 class="find-suggest-heading">Suggested roles</h3>
-          <ul id="roleSuggestions" class="suggestions"></ul>
-          <h3 class="find-suggest-heading">Keywords</h3>
-          <div id="keywordSuggestions" class="chips"></div>
-          <p class="hint" id="roleSearchNote"></p>
+        <div class="section-top">
+          <h2>Find jobs</h2>
+          <button id="openBoardBtn" class="btn-primary" type="button" aria-label="Open job board in a browser tab">Open job board ↗</button>
         </div>
+        <p class="hint">Browse live company listings in a full tab, or search job sites here.</p>
         <label for="searchKeywordsInput">Roles or keywords
           <input id="searchKeywordsInput" name="searchKeywords" autocomplete="off" spellcheck="false" aria-describedby="searchKeywordsHint" placeholder="Software Engineer, Web Developer" />
         </label>
-        <p class="hint" id="searchKeywordsHint">Separate alternatives with commas. Google searches for any of the phrases.</p>
-        <label for="searchLocationInput">Location (optional)
-          <input id="searchLocationInput" name="searchLocation" autocomplete="off" placeholder="Any location" />
-        </label>
-        <label for="searchRecencySelect">Posted within
-          <select id="searchRecencySelect" name="searchRecency">
-            <option value="any">Any time</option>
-            <option value="day">Past day</option>
-            <option value="3days">Last 3 days</option>
-            <option value="week" selected>Past week</option>
-            <option value="month">Past month</option>
-          </select>
-        </label>
+        <label for="searchLocationInput" class="key-label">Locations (optional)</label>
+        <div class="input-with-action">
+          <input id="searchLocationInput" name="searchLocation" autocomplete="off" placeholder="Delhi, Pune, Remote" aria-describedby="searchKeywordsHint" />
+          <button id="chooseLocations" class="btn-secondary btn-compact" type="button" aria-controls="locationOptions" aria-expanded="false">Choose</button>
+        </div>
+        <div id="locationOptions" hidden>
+          <div id="locationChoices" class="chips" role="group" aria-label="Suggested locations"></div>
+          <p class="hint">For worldwide roles, choose Remote (Global) and leave Remote off.</p>
+          <button id="clearLocations" class="btn-link" type="button">Clear locations</button>
+        </div>
+        <p class="hint" id="searchKeywordsHint">Separate roles or locations with commas.</p>
+        <details class="details-box">
+          <summary>Resume suggestions</summary>
+          <button id="roleSearchBtn" class="btn-secondary" type="button">Suggest roles &amp; keywords</button>
+          <div id="roleSearchResults" hidden>
+            <h3 class="find-suggest-heading">Suggested roles</h3>
+            <ul id="roleSuggestions" class="suggestions"></ul>
+            <h3 class="find-suggest-heading">Keywords</h3>
+            <div id="keywordSuggestions" class="chips"></div>
+            <p class="hint" id="roleSearchNote"></p>
+          </div>
+        </details>
         <details class="details-box">
           <summary id="searchFiltersLabel">Search filters</summary>
+          <label for="searchRecencySelect">Posted within
+            <select id="searchRecencySelect" name="searchRecency">
+              <option value="any">Any time</option>
+              <option value="day">Past day</option>
+              <option value="3days">Last 3 days</option>
+              <option value="week" selected>Past week</option>
+              <option value="month">Past month</option>
+            </select>
+          </label>
+          <label for="experienceLimit">Maximum required experience
+            <select id="experienceLimit">
+              <option value="">Any experience</option>
+              <option value="0">Fresher · 0 years</option>
+              <option value="1">0–1 year</option>
+              <option value="2">0–2 years</option>
+              <option value="3">0–3 years</option>
+              <option value="custom">Custom limit</option>
+            </select>
+          </label>
+          <label id="customLimitLabel" for="customLimit" hidden>Maximum years
+            <input id="customLimit" type="number" min="0" max="60" step="0.5" value="4" aria-describedby="customLimitError" />
+          </label>
+          <p class="hint" id="customLimitError" role="status" hidden>Enter 0–60 years in half-year steps to apply the limit.</p>
           <fieldset class="sites">
             <legend>Experience level</legend>
             <div class="checks">
@@ -123,40 +150,21 @@
           </fieldset>
         </details>
         <div class="actions">
-          <button id="searchJobsBtn" class="btn-primary" type="button">Search jobs</button>
+          <button id="searchJobsBtn" class="btn-primary" type="button">Search job sites</button>
           <button id="copyQueryBtn" class="btn-secondary" type="button">Copy query</button>
         </div>
         <ul id="searchResults" class="results" aria-label="Job search results"></ul>
+        <details id="locationSearches" class="details-box" hidden>
+          <summary>Search one location at a time</summary>
+          <label for="singleLocation">Location
+            <select id="singleLocation"></select>
+          </label>
+          <ul id="locationLinks" class="results" aria-label="Search links for one location"></ul>
+        </details>
         <details id="individualSearches" class="details-box" hidden>
           <summary>Search each phrase separately on Google</summary>
           <ul id="individualSearchLinks" class="results" aria-label="Single phrases across selected sites"></ul>
         </details>
-
-        <h3 class="section-heading">Live company boards</h3>
-        <p class="hint">Filter public openings by role, location and experience. Date filters apply to search links only.</p>
-        <label for="boardTokensInput">Company names or board URLs
-          <textarea id="boardTokensInput" name="boardTokens" rows="3" placeholder="e.g. stripe, figma, notion&#10;or paste https://boards.greenhouse.io/stripe"></textarea>
-        </label>
-        <label for="boardTypeSelect">Board type
-          <select id="boardTypeSelect" name="boardType">
-            <option value="auto" selected>Auto: try Greenhouse, Lever, Ashby</option>
-            <option value="greenhouse">Greenhouse</option>
-            <option value="lever">Lever</option>
-            <option value="ashby">Ashby</option>
-          </select>
-        </label>
-        <div class="actions">
-          <button id="fetchBoardsBtn" class="btn-primary" type="button">Fetch live listings</button>
-        </div>
-        <p class="hint" id="boardErrors" aria-live="polite"></p>
-        <div id="boardFilters" hidden>
-          <div class="checks">
-            <label class="check"><input type="checkbox" id="boardRemote" /> Remote only</label>
-            <label class="check"><input type="checkbox" id="boardNew" /> Hide tracked jobs</label>
-          </div>
-          <p class="hint" id="boardCount" role="status"></p>
-        </div>
-        <ul id="boardResults" class="results" aria-label="Live board listings"></ul>
       </section>
 
       <section role="tabpanel" id="panel-job" class="panel" aria-labelledby="tab-job" tabindex="0" hidden>
@@ -168,6 +176,7 @@
           <label for="jobTitleInput">Title <input id="jobTitleInput" name="jobTitle" autocomplete="off" /></label>
           <label for="jobCompanyInput">Company <input id="jobCompanyInput" name="jobCompany" autocomplete="off" /></label>
         </div>
+        <div id="jobExperience" aria-live="polite" aria-atomic="true" hidden></div>
         <label for="jobDescArea">Job description
           <textarea id="jobDescArea" name="jobDescription" rows="7" placeholder="Capture a posting from this tab or paste the description here."></textarea>
         </label>
@@ -381,6 +390,7 @@
     </dialog>
 
     <script src="lib/core.js"></script>
+    <script src="find.js"></script>
     <script src="sidepanel.js"></script>
   </body>
 </html>
